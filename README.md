@@ -23,6 +23,8 @@ agent on liams-nas ── dotagents bin/vita ──┬── LAN 10.0.0.151 ─�
 | `vitacompanion/` | Companion plugins: FTP server, command port, kernel and user modules. Forked from [devnoname120/vitacompanion](https://github.com/devnoname120/vitacompanion), with history kept under this path. | `main` holds 1.10 plus the slim memory knobs. **The Vita runs 1.08** (commit `a997d7d`); 1.09 and later have never run on it. |
 | `tailnet/` | Tailnet listener `TVIT00011`. See [tailnet/README.md](tailnet/README.md). | Working from the Mac and the NAS. |
 | `tailnet/vendor/ts-control/` | ts-control from tailscale-vita `88a992c`, patched so packet-filter source ranges like `100.64.0.0-100.115.91.255` (Tailscale's default ACL) parse. Without it every tailnet packet is dropped. See its `PATCHES.md`. | Vendored. |
+| `tailnet/vendor/wg-engine/` | wg-engine from tailscale-vita `88a992c`, with the per-packet log lines lowered to `debug`. See its `PATCHES.md`. | Vendored. |
+| `tailnet/vendor/netstack/` | netstack from tailscale-vita `88a992c`, patched so a listener replaces sockets stuck mid-handshake. Without it a port answers "Connection refused" for good once every one of its listening sockets has taken a connection attempt the client abandoned. See its `PATCHES.md`. | Vendored. |
 | `vitacompanion-slim/` | Paul's memory-reduced companion and its MCP server, imported from the Mac. | Reference; its memory knobs are ported to `vitacompanion/`. |
 | `ps-vita-mcp/` | devloop and resident MCP servers. | Not imported yet (still on the Mac). |
 

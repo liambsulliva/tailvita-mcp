@@ -1,0 +1,26 @@
+# Vendored from koalabuttz/tailscale-vita rev 88a992c, crates/netstack (MIT).
+# Patched in tailvita-mcp: see PATCHES.md. Workspace-inherited fields and
+# dependencies are written out with upstream's workspace values; sibling
+# crates come from the same pinned git revision.
+
+[package]
+name = "netstack"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[dependencies]
+smoltcp = { version = "0.12", default-features = false, features = [
+    "std", "log", "medium-ip", "proto-ipv4",
+    "socket-tcp", "socket-udp", "socket-icmp",
+    "socket-tcp-reno",
+] }
+vita-sync   = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
+vita-log    = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
+thiserror   = "1"
+wg-engine   = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
+vita-thread = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
