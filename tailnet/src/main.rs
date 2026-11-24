@@ -241,8 +241,8 @@ fn run(loaded: Result<(ListenerConfig, bool), config::LoadError>) {
     let mut last_status = Instant::now() - STATUS_EVERY;
     // Sampled every second so short spikes between status lines still count.
     let mut heap_peak = sys::HeapPeak::default();
-    // Only the app build goes round again after logging a stall.
-    #[allow(unused_assignments)]
+    // The app has no watchdog to restart it, so there a stall is only logged.
+    #[cfg(not(feature = "daemon"))]
     let mut stall_logged = false;
     #[cfg(all(target_os = "vita", feature = "daemon"))]
     {
@@ -252,22 +252,25 @@ fn run(loaded: Result<(ListenerConfig, bool), config::LoadError>) {
     while !runtime.is_finished() {
         #[cfg(all(target_os = "vita", feature = "daemon"))]
         sys::stall::tick();
-        if let Some(quiet) = ACCEPT_BEAT.stalled(uptime_ms(), ACCEPT_STALL_LIMIT) {
-            if !stall_logged {
+        let stalled = ACCEPT_BEAT.stalled(uptime_ms(), ACCEPT_STALL_LIMIT);
+        // Nothing can reach the service now, so ending it is the only
+        // remote way out: the SceShell watchdog starts a fresh one.
+        #[cfg(feature = "daemon")]
+        if let Some(quiet) = stalled {
+            error!(quiet_secs = quiet.as_secs(), "listener.accept.stalled: no tailnet connection can be accepted; exiting");
+            vita_log::flush();
+            thread::sleep(Duration::from_millis(300));
+            std::process::exit(1);
+        }
+        #[cfg(not(feature = "daemon"))]
+        match stalled {
+            Some(quiet) if !stall_logged => {
                 stall_logged = true;
                 error!(quiet_secs = quiet.as_secs(), "listener.accept.stalled: no tailnet connection can be accepted");
                 vita_log::flush();
             }
-            // Nothing can reach the service now, so ending it is the only
-            // remote way out: the SceShell watchdog starts a fresh one.
-            // The app has no watchdog; there the log line has to do.
-            #[cfg(feature = "daemon")]
-            {
-                thread::sleep(Duration::from_millis(300));
-                std::process::exit(1);
-            }
-        } else {
-            stall_logged = false;
+            Some(_) => {}
+            None => stall_logged = false,
         }
         if lcfg.keep_awake {
             sys::power_tick();
