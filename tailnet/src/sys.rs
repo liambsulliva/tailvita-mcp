@@ -119,3 +119,88 @@ mod tests {
         assert_eq!((p.arena_kb, p.used_kb), (100, 95));
     }
 }
+
+/// Watches the main loop from a thread that shares nothing with it.
+///
+/// On 2026-11-24 every thread made with `std::thread` went silent in the
+/// same second (the main loop, the accept thread and a connection thread)
+/// while the threads the runtime makes with `sceKernelCreateThread` (the log
+/// writer, the packet pump) carried on, so the service answered pings and
+/// accepted nothing. The cause is not known. This thread is made the second
+/// way, at the log writer's priority, and uses no heap, no locks and no
+/// newlib calls: when the main loop has not ticked for `limit_secs` it adds
+/// a line to the launcher's log and ends the process, and the SceShell
+/// watchdog starts a fresh service.
+#[cfg(all(target_os = "vita", feature = "daemon"))]
+pub mod stall {
+    use std::ffi::{c_char, c_void};
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+    extern "C" {
+        fn sceKernelCreateThread(
+            name: *const c_char,
+            entry: extern "C" fn(u32, *mut c_void) -> i32,
+            priority: i32,
+            stack_size: u32,
+            attr: u32,
+            cpu_affinity: i32,
+            option: *const c_void,
+        ) -> i32;
+        fn sceKernelStartThread(thid: i32, arglen: u32, argp: *mut c_void) -> i32;
+        fn sceKernelDelayThread(usec: u32) -> i32;
+        fn sceKernelGetSystemTimeWide() -> u64;
+        fn sceKernelExitProcess(status: i32) -> i32;
+        fn sceIoOpen(path: *const c_char, flags: i32, mode: i32) -> i32;
+        fn sceIoWrite(fd: i32, data: *const c_void, size: u32) -> i32;
+        fn sceIoClose(fd: i32) -> i32;
+    }
+
+    /// The log writer's priority (vita-log); a lower number runs first.
+    const PRIORITY: i32 = 0x40;
+    const STACK: u32 = 16 * 1024;
+    const O_WRONLY_CREAT_APPEND: i32 = 0x0002 | 0x0200 | 0x0100;
+    const NOTE_PATH: &std::ffi::CStr = c"ux0:data/tailnet-listener/launcher.log";
+    const NOTE: &[u8] = b"service: main loop silent; exiting so the watchdog starts a fresh service\n";
+
+    /// System time of the main loop's last pass, in microseconds (0: none yet).
+    static BEAT_US: AtomicU64 = AtomicU64::new(0);
+    static LIMIT_SECS: AtomicU32 = AtomicU32::new(0);
+
+    /// Call on every pass of the main loop.
+    pub fn tick() {
+        // SAFETY: plain syscall without arguments.
+        BEAT_US.store(unsafe { sceKernelGetSystemTimeWide() }, Ordering::Release);
+    }
+
+    extern "C" fn entry(_args: u32, _argp: *mut c_void) -> i32 {
+        loop {
+            // SAFETY: plain syscalls; the path and the note are static.
+            unsafe {
+                sceKernelDelayThread(1_000_000);
+                let last = BEAT_US.load(Ordering::Acquire);
+                let limit = u64::from(LIMIT_SECS.load(Ordering::Acquire)) * 1_000_000;
+                // The system time stands still while the Vita sleeps, so a
+                // suspend does not look like a stall.
+                if last != 0 && sceKernelGetSystemTimeWide().saturating_sub(last) >= limit {
+                    let fd = sceIoOpen(NOTE_PATH.as_ptr(), O_WRONLY_CREAT_APPEND, 0o666);
+                    if fd >= 0 {
+                        sceIoWrite(fd, NOTE.as_ptr().cast(), NOTE.len() as u32);
+                        sceIoClose(fd);
+                    }
+                    sceKernelExitProcess(1);
+                }
+            }
+        }
+    }
+
+    /// Start the monitor. False if the thread could not be made.
+    pub fn start(limit_secs: u32) -> bool {
+        LIMIT_SECS.store(limit_secs, Ordering::Release);
+        tick();
+        // SAFETY: the name is a static C string and `entry` never returns.
+        unsafe {
+            let thid = sceKernelCreateThread(c"stall-monitor".as_ptr(), entry, PRIORITY, STACK, 0, 0, std::ptr::null());
+            thid >= 0 && sceKernelStartThread(thid, 0, std::ptr::null_mut()) >= 0
+        }
+    }
+}

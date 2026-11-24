@@ -7,8 +7,8 @@
 //! `ux0:data/tailnet-listener/listener.log`.
 
 use std::net::Ipv4Addr;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -37,6 +37,8 @@ const ACCEPT_STACK: usize = 64 * 1024;
 /// Per-listener accept wait inside the shared accept loop.
 const ACCEPT_SLICE: Duration = Duration::from_millis(100);
 const SESSION_DRAIN: Duration = Duration::from_secs(5);
+/// How long the accept thread may spend telling an extra FTP client to go away.
+const OVER_CAP_WRITE: Duration = Duration::from_secs(2);
 const STATUS_EVERY: Duration = Duration::from_secs(60);
 /// Loopback port held for the life of the process, so the app and the
 /// background service never run two runtimes with one node key.
@@ -58,6 +60,75 @@ pub static _newlib_heap_size_user: u32 = 2 * 1024 * 1024;
 const STOP_PATH: &str = "ux0:data/tailnet-listener/stop";
 
 const MODE: &str = if cfg!(feature = "daemon") { "daemon" } else { "app" };
+
+/// The longest the accept thread may go without finishing a pass over its
+/// listeners. A pass is at most `ACCEPT_SLICE` per listener plus one bounded
+/// write, so this is far outside normal running.
+const ACCEPT_STALL_LIMIT: Duration = Duration::from_secs(30);
+/// How long the main loop may be silent before `sys::stall` ends the
+/// service. A pass is one second plus a file check.
+#[cfg(all(target_os = "vita", feature = "daemon"))]
+const MAIN_STALL_SECS: u32 = 45;
+
+/// Whether the accept thread is making progress. The thread ticks it on
+/// every pass; the main loop reads it once a second.
+///
+/// On 2026-11-24 the service kept answering pings while every tailnet port
+/// refused connections, each after taking exactly one more: the listening
+/// sockets were there but nothing was accepting from them, and with the
+/// command port gone there was no way to restart the service remotely.
+struct Beat {
+    active: AtomicBool,
+    last_ms: AtomicU64,
+}
+
+impl Beat {
+    const fn new() -> Self {
+        Beat { active: AtomicBool::new(false), last_ms: AtomicU64::new(0) }
+    }
+
+    /// A session's listeners are bound: expect ticks from now on.
+    fn start(&self, now_ms: u64) {
+        self.last_ms.store(now_ms, Ordering::Release);
+        self.active.store(true, Ordering::Release);
+    }
+
+    fn tick(&self, now_ms: u64) {
+        self.last_ms.store(now_ms, Ordering::Release);
+    }
+
+    /// The session is gone (the runtime is restarting): no ticks expected.
+    fn stop(&self) {
+        self.active.store(false, Ordering::Release);
+    }
+
+    /// How long the accept thread has been silent, if that is `limit` or more.
+    fn stalled(&self, now_ms: u64, limit: Duration) -> Option<Duration> {
+        if !self.active.load(Ordering::Acquire) {
+            return None;
+        }
+        let quiet = Duration::from_millis(now_ms.saturating_sub(self.last_ms.load(Ordering::Acquire)));
+        (quiet >= limit).then_some(quiet)
+    }
+}
+
+static ACCEPT_BEAT: Beat = Beat::new();
+
+/// Milliseconds since the first call (made at start-up).
+fn uptime_ms() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// A panic ends only its own thread and its message goes to a stderr nobody
+/// reads, so a thread could vanish without a trace. Put it in the log.
+fn log_panics() {
+    std::panic::set_hook(Box::new(|info| {
+        let thread = thread::current();
+        error!(thread = thread.name().unwrap_or("?"), %info, "listener.panic");
+        vita_log::flush();
+    }));
+}
 
 fn main() {
     let _ = vita_fs::create_dir_all(std::path::Path::new(config::CONFIG_DIR));
@@ -81,6 +152,8 @@ fn main() {
             return;
         }
     }
+    uptime_ms();
+    log_panics();
     info!(build = env!("BUILD_TIMESTAMP"), version = env!("CARGO_PKG_VERSION"), mode = MODE, "listener.startup");
     // On the card at once: a service that dies early should still leave a trace.
     vita_log::flush();
@@ -168,7 +241,34 @@ fn run(loaded: Result<(ListenerConfig, bool), config::LoadError>) {
     let mut last_status = Instant::now() - STATUS_EVERY;
     // Sampled every second so short spikes between status lines still count.
     let mut heap_peak = sys::HeapPeak::default();
+    // Only the app build goes round again after logging a stall.
+    #[allow(unused_assignments)]
+    let mut stall_logged = false;
+    #[cfg(all(target_os = "vita", feature = "daemon"))]
+    {
+        let started = sys::stall::start(MAIN_STALL_SECS);
+        info!(started, limit_secs = MAIN_STALL_SECS, "listener.stall_monitor");
+    }
     while !runtime.is_finished() {
+        #[cfg(all(target_os = "vita", feature = "daemon"))]
+        sys::stall::tick();
+        if let Some(quiet) = ACCEPT_BEAT.stalled(uptime_ms(), ACCEPT_STALL_LIMIT) {
+            if !stall_logged {
+                stall_logged = true;
+                error!(quiet_secs = quiet.as_secs(), "listener.accept.stalled: no tailnet connection can be accepted");
+                vita_log::flush();
+            }
+            // Nothing can reach the service now, so ending it is the only
+            // remote way out: the SceShell watchdog starts a fresh one.
+            // The app has no watchdog; there the log line has to do.
+            #[cfg(feature = "daemon")]
+            {
+                thread::sleep(Duration::from_millis(300));
+                std::process::exit(1);
+            }
+        } else {
+            stall_logged = false;
+        }
         if lcfg.keep_awake {
             sys::power_tick();
         }
@@ -278,6 +378,7 @@ impl Session {
             }
         }
 
+        let bound = !listeners.is_empty();
         let accept = if listeners.is_empty() {
             None
         } else {
@@ -297,6 +398,11 @@ impl Session {
         if let Some(ip) = (shared.tailnet_ip)() {
             info!(%ip, "listener.tailnet_ip");
         }
+        // Started even when the thread could not be spawned: listeners with
+        // nothing accepting from them are exactly the stall to catch.
+        if bound {
+            ACCEPT_BEAT.start(uptime_ms());
+        }
         Session { shared, accept }
     }
 }
@@ -304,9 +410,12 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Release);
+        // The beat stays on while joining, so a thread that never comes back
+        // is still caught.
         if let Some(h) = self.accept.take() {
             let _ = h.join();
         }
+        ACCEPT_BEAT.stop();
         let deadline = Instant::now() + SESSION_DRAIN;
         while self.shared.live.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(50));
@@ -323,6 +432,7 @@ fn accept_loop(sh: Arc<Shared>, listeners: Vec<PortListener>) {
     let mut accepted = 0u32;
     while !sh.stop.load(Ordering::Acquire) {
         for l in &listeners {
+            ACCEPT_BEAT.tick(uptime_ms());
             match l.listener.accept_timeout(ACCEPT_SLICE) {
                 Ok((mut stream, peer)) => {
                     accepted += 1;
@@ -335,6 +445,8 @@ fn accept_loop(sh: Arc<Shared>, listeners: Vec<PortListener>) {
                             warn!(%peer, port = l.port, max = l.max_conns, "listener.accept.over_cap");
                             if l.is_ftp {
                                 use std::io::Write;
+                                // Bounded: this runs on the accept thread.
+                                let _ = stream.set_write_timeout(Some(OVER_CAP_WRITE));
                                 let _ = stream.write_all(ftp::REPLY_TOO_MANY);
                             }
                         }
@@ -355,6 +467,23 @@ fn accept_loop(sh: Arc<Shared>, listeners: Vec<PortListener>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_beat_is_stalled_only_while_a_session_runs_and_stays_silent() {
+        let limit = Duration::from_secs(30);
+        let beat = Beat::new();
+        assert_eq!(beat.stalled(1_000_000, limit), None, "no session yet");
+        beat.start(5_000);
+        assert_eq!(beat.stalled(34_999, limit), None);
+        assert_eq!(beat.stalled(35_000, limit), Some(limit));
+        beat.tick(35_000);
+        assert_eq!(beat.stalled(64_999, limit), None);
+        assert_eq!(beat.stalled(70_000, limit), Some(Duration::from_secs(35)));
+        beat.stop();
+        assert_eq!(beat.stalled(900_000, limit), None, "the runtime is restarting");
+        beat.start(900_000);
+        assert_eq!(beat.stalled(929_999, limit), None);
+    }
 
     #[test]
     fn retry_delay_doubles_from_five_seconds_and_stops_at_a_minute() {
