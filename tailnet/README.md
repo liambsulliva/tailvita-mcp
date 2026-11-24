@@ -39,8 +39,9 @@ The tailscale-vita FTP, Taildrop and egress-probe services are turned off
 unless `keep_tailscale_services = true`. See `TEMPLATE` in
 [`src/config.rs`](src/config.rs) for every key.
 
-The log is `ux0:data/tailnet-listener/listener.log`: 1 MiB, with 2 rotated
-files. A `listener.status` line every 60 s gives the active connection
+The log is `ux0:data/tailnet-listener/listener.log`: 1 MiB, with rotated
+files `listener.log.0` (the newest) to `.2`. It is rotated while a run
+writes, and at the start of a run that finds it at 1 MiB or more. A `listener.status` line every 60 s gives the active connection
 counts and free user, CDRAM and phycont memory.
 
 ## How forwarding works
@@ -238,8 +239,6 @@ Open:
   had all gone silent in the same second. Cause unknown. The service now
   ends itself when that happens (`sys::stall`) and the watchdog starts a
   fresh one.
-- The log is rotated by bytes written in one run, so a service that is
-  restarted often never rotates it; `listener.log` reached 4.3 MB.
 - Whether the service reconnects by itself after a change of network is
   untested: it was not running during the one change so far.
 - The first time the bubble was opened after a game had ended the service,

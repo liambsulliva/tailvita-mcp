@@ -123,6 +123,33 @@ fn uptime_ms() -> u64 {
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
+const LOG_ROTATE_BYTES: u64 = 1024 * 1024;
+const LOG_KEEP_FILES: u8 = 2;
+
+/// vita-log rotates on the bytes written in the current run, so a log that
+/// many short runs have filled never rotates. Rotate it here, before the
+/// writer opens it, the way vita-log does: `log.0` is the newest old file.
+fn rotate_log_at_start(log: &std::path::Path, limit: u64, keep: u8) {
+    let (Some(name), Some(dir)) = (log.file_name().and_then(|n| n.to_str()), log.parent()) else {
+        return;
+    };
+    let dir = if dir.as_os_str().is_empty() { std::path::Path::new(".") } else { dir };
+    let size = match vita_fs::read_dir(dir) {
+        Ok(entries) => entries.iter().find(|e| !e.is_dir && e.name == name).map_or(0, |e| e.size),
+        Err(_) => return,
+    };
+    if size < limit {
+        return;
+    }
+    let numbered = |i: u8| dir.join(format!("{name}.{i}"));
+    for i in (1..=keep).rev() {
+        let _ = vita_fs::remove_file(&numbered(i));
+        let _ = vita_fs::rename(&numbered(i - 1), &numbered(i));
+    }
+    let _ = vita_fs::remove_file(&numbered(0));
+    let _ = vita_fs::rename(log, &numbered(0));
+}
+
 /// A panic ends only its own thread and its message goes to a stderr nobody
 /// reads, so a thread could vanish without a trace. Put it in the log.
 fn log_panics() {
@@ -143,11 +170,12 @@ fn main() {
         Ok((c, _)) => c.log_level.clone(),
         Err(_) => "info".into(),
     };
+    rotate_log_at_start(std::path::Path::new(LOG_PATH), LOG_ROTATE_BYTES, LOG_KEEP_FILES);
     match vita_log::init_with_config(LogConfig {
         path: LOG_PATH.into(),
         filter,
-        rotate_bytes: 1024 * 1024,
-        keep_files: 2,
+        rotate_bytes: LOG_ROTATE_BYTES,
+        keep_files: LOG_KEEP_FILES,
         ..LogConfig::default()
     }) {
         Ok(()) | Err(LogError::AlreadyInitialized) => {}
@@ -501,6 +529,35 @@ mod tests {
         assert_eq!(beat.stalled(900_000, limit), None, "the runtime is restarting");
         beat.start(900_000);
         assert_eq!(beat.stalled(929_999, limit), None);
+    }
+
+    #[test]
+    fn a_log_at_the_limit_is_rotated_before_the_run_and_a_smaller_one_is_left() {
+        let dir = std::env::temp_dir().join(format!("tailnet-rotate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("listener.log");
+        let read = |name: &str| std::fs::read(dir.join(name)).ok();
+
+        std::fs::write(&log, b"small").unwrap();
+        rotate_log_at_start(&log, 10, 2);
+        assert_eq!(read("listener.log").as_deref(), Some(&b"small"[..]), "under the limit: untouched");
+        assert_eq!(read("listener.log.0"), None);
+
+        for run in [&b"first run.."[..], b"second run.", b"third run..", b"fourth run."] {
+            std::fs::write(&log, run).unwrap();
+            rotate_log_at_start(&log, 10, 2);
+            assert_eq!(read("listener.log"), None, "the writer starts a new file");
+        }
+        assert_eq!(read("listener.log.0").as_deref(), Some(&b"fourth run."[..]));
+        assert_eq!(read("listener.log.1").as_deref(), Some(&b"third run.."[..]));
+        assert_eq!(read("listener.log.2").as_deref(), Some(&b"second run."[..]));
+        assert_eq!(read("listener.log.3"), None, "the oldest is dropped");
+
+        // No log yet (first run ever), and a path with no folder part.
+        rotate_log_at_start(&dir.join("missing.log"), 10, 2);
+        rotate_log_at_start(std::path::Path::new("no-such-listener.log"), 10, 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
