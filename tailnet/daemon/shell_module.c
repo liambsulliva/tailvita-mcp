@@ -18,6 +18,10 @@
  *    STEADY_POLLS checks. Before each start the titles that are running are
  *    logged, to show what the service could not start beside.
  *
+ * 3. First start. The launcher does not start the service itself: it leaves
+ *    START_NOW and closes, and the watchdog starts the service once the
+ *    launcher is gone.
+ *
  * The launcher loads this module into SceShell at run time, so nothing is
  * listed in ur0:tai/config.txt and it is gone after a reboot. A second copy
  * in the same shell refuses to start. Every step goes to LOG_PATH.
@@ -39,7 +43,13 @@
 /* Says the kernel capture helper was loaded during this boot. This module
  * starts once per boot, so a marker it finds on a real start is a stale one. */
 #define CAP_READY  DIR_PATH "/capture2-ready"
+/* Written by the launcher: start the service as soon as the launcher has
+ * closed, without waiting GONE_POLLS checks. Removed when seen. */
+#define START_NOW  DIR_PATH "/start-now"
+/* Tells the launcher a copy of this module with a watchdog is in SceShell. */
+#define SHELL_READY DIR_PATH "/shell-ready"
 #define SERVICE_ID "TVIT00014"
+#define LAUNCHER_ID "TVIT00013"
 
 #define POLL_SEC       5
 #define GONE_POLLS     3
@@ -47,6 +57,8 @@
 #define STEADY_POLLS   12
 #define FOLLOW_MS      5000
 #define FOLLOW_STEP_MS 250
+#define LAUNCHER_EXIT_MS   10000
+#define LAUNCHER_SETTLE_MS 1000
 
 static SceUID g_hook = -1;
 static tai_hook_ref_t g_ref;
@@ -138,6 +150,35 @@ static void follow_start(void)
     say(line);
 }
 
+static void touch(const char *path)
+{
+    SceUID fd = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    if (fd >= 0)
+        sceIoClose(fd);
+}
+
+/* The launcher asked for a start. It is still open at that moment, and a
+ * service started while its launcher closes is the one start that has gone
+ * wrong (2026-11-24: the Vita rebooted within seconds of three such starts,
+ * and once the service was simply not there). Wait until the launcher is
+ * gone, then a little longer. */
+static void wait_for_launcher_exit(void)
+{
+    char line[160];
+    SceUID pid = -1;
+    int ms = 0;
+    while (ms < LAUNCHER_EXIT_MS && sceAppMgrGetIdByName(&pid, LAUNCHER_ID) >= 0 && pid > 0) {
+        sceKernelDelayThread(FOLLOW_STEP_MS * 1000);
+        ms += FOLLOW_STEP_MS;
+        pid = -1;
+    }
+    sceClibSnprintf(line, sizeof line, ms < LAUNCHER_EXIT_MS ? "shell: launcher closed after %d ms"
+                                                             : "shell: launcher still open after %d ms",
+                    ms);
+    say(line);
+    sceKernelDelayThread(LAUNCHER_SETTLE_MS * 1000);
+}
+
 static int watchdog_main(SceSize args, void *argp)
 {
     (void)args;
@@ -146,9 +187,21 @@ static int watchdog_main(SceSize args, void *argp)
     int last = -1;          /* last logged state: 1 running, 0 gone */
     unsigned gone = 0, steady = 0, wait = GONE_POLLS;
 
-    for (;;) {
-        sceKernelDelayThread(POLL_SEC * 1000000);
+    say("shell: watchdog thread running");
+
+    for (unsigned tick = 1;; tick++) {
+        sceKernelDelayThread(1000000);
         SceIoStat st;
+        /* The launcher's request is looked for every second, the rest every
+         * POLL_SEC seconds. */
+        int asked = sceIoGetstat(START_NOW, &st) >= 0;
+        int full = tick % POLL_SEC == 0;
+        if (asked) {
+            sceIoRemove(START_NOW);
+            say("shell: the launcher asked for the service");
+        } else if (!full) {
+            continue;
+        }
         if (sceIoGetstat(KEEP_PATH, &st) < 0) {
             /* Not asked to keep it up: forget everything and wait. */
             gone = steady = 0;
@@ -166,13 +219,17 @@ static int watchdog_main(SceSize args, void *argp)
         }
         if (running) {
             gone = 0;
-            if (++steady >= STEADY_POLLS)
+            if (full && ++steady >= STEADY_POLLS)
                 wait = GONE_POLLS;
             continue;
         }
         steady = 0;
-        if (++gone < wait)
+        if (asked) {
+            wait_for_launcher_exit();
+            wait = GONE_POLLS;
+        } else if (++gone < wait) {
             continue;
+        }
         gone = 0;
         log_running_apps();
         SceUID app = sceAppMgrLaunchAppByName2ForShell(SERVICE_ID, NULL, NULL);
@@ -196,11 +253,13 @@ int module_start(SceSize argc, const void *args)
 
     if (copies_loaded() > 1) {
         say("shell: already loaded in this shell; not loading twice");
+        touch(SHELL_READY);
         return SCE_KERNEL_START_NO_RESIDENT;
     }
     /* First start in this SceShell: whatever the marker says is from an
      * earlier boot. The launcher writes it again after loading the helper. */
     sceIoRemove(CAP_READY);
+    sceIoRemove(SHELL_READY);
 
     tai_module_info_t info;
     sceClibMemset(&info, 0, sizeof info);
@@ -240,6 +299,8 @@ int module_start(SceSize argc, const void *args)
     SceUID thid = sceKernelCreateThread("tailnet_watchdog", watchdog_main, 0xA0, 16 * 1024, 0, 0, NULL);
     if (thid < 0 || sceKernelStartThread(thid, 0, NULL) < 0)
         say("shell: watchdog thread failed to start; no automatic restarts");
+    else
+        touch(SHELL_READY);
     return SCE_KERNEL_START_SUCCESS;
 }
 

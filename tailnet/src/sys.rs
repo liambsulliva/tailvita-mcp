@@ -120,6 +120,55 @@ mod tests {
     }
 }
 
+/// Start-up markers that survive the Vita dying a moment later.
+///
+/// On 2026-11-24 the Vita rebooted within 5 s of the service being started,
+/// three times, and the service's own log had no line from those starts: the
+/// log writer is a thread with a queue, so nothing says how far start-up got.
+/// `note` appends one line to the launcher's log with open, write and close
+/// on the calling thread, the way the launcher writes its own lines, which
+/// did survive those reboots. It uses no heap, no locks and no newlib calls.
+pub mod trace {
+    #[cfg(all(target_os = "vita", feature = "daemon"))]
+    pub fn note(line: &'static [u8]) {
+        use std::ffi::{c_char, c_void};
+        extern "C" {
+            fn sceIoOpen(path: *const c_char, flags: i32, mode: i32) -> i32;
+            fn sceIoWrite(fd: i32, data: *const c_void, size: u32) -> i32;
+            fn sceIoClose(fd: i32) -> i32;
+        }
+        const O_WRONLY_CREAT_APPEND: i32 = 0x0002 | 0x0200 | 0x0100;
+        // SAFETY: plain syscalls; the path and the line are static.
+        unsafe {
+            let fd = sceIoOpen(c"ux0:data/tailnet-listener/launcher.log".as_ptr(), O_WRONLY_CREAT_APPEND, 0o666);
+            if fd >= 0 {
+                sceIoWrite(fd, line.as_ptr().cast(), line.len() as u32);
+                sceIoClose(fd);
+            }
+        }
+    }
+
+    #[cfg(not(all(target_os = "vita", feature = "daemon")))]
+    pub fn note(_line: &'static [u8]) {}
+
+    /// Removes the launcher's count of opens that were not followed by a
+    /// running service (`open-attempts`), and says so the first time.
+    #[cfg(all(target_os = "vita", feature = "daemon"))]
+    pub fn confirm_open() {
+        use std::ffi::c_char;
+        extern "C" {
+            fn sceIoRemove(path: *const c_char) -> i32;
+        }
+        // SAFETY: plain syscall on a static path.
+        if unsafe { sceIoRemove(c"ux0:data/tailnet-listener/open-attempts".as_ptr()) } >= 0 {
+            note(b"service: has stayed up; open confirmed\n");
+        }
+    }
+
+    #[cfg(not(all(target_os = "vita", feature = "daemon")))]
+    pub fn confirm_open() {}
+}
+
 /// Watches the main loop from a thread that shares nothing with it.
 ///
 /// On 2026-11-24 every thread made with `std::thread` went silent in the

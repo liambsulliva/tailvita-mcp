@@ -1,8 +1,10 @@
 /* Tailnet Daemon launcher (eboot.bin, the visible bubble).
  *
- * Opened normally, it starts the background service (eboot2.bin in this
+ * Opened normally, it has the background service started (eboot2.bin in this
  * package: the tailnet listener built with the `daemon` feature) and exits.
- * The service keeps running with no app open.
+ * The service keeps running with no app open. The SceShell watchdog does the
+ * starting, once this app has closed; this app starts the service itself only
+ * when no watchdog is loaded.
  *
  * Opened with L held, it stops the service and tells the watchdog to leave
  * it stopped.
@@ -49,6 +51,15 @@
 #define KEEP_PATH DIR_PATH "/keepalive"
 /* The service exits when it sees this file. */
 #define STOP_PATH DIR_PATH "/stop"
+/* Asks the SceShell watchdog to start the service once this app has closed. */
+#define START_NOW DIR_PATH "/start-now"
+/* Written by the SceShell module when a copy with a watchdog is loaded. */
+#define SHELL_READY DIR_PATH "/shell-ready"
+/* One byte per open; the service removes the file once it has run for a
+ * minute. Its size is the number of opens in a row that were not followed by
+ * a running service, which on 2026-11-24 meant the Vita had rebooted. */
+#define ATTEMPTS DIR_PATH "/open-attempts"
+#define SERVICE_ID "TVIT00014"
 
 static void say(const char *fmt, ...)
 {
@@ -107,14 +118,17 @@ static SceUID find_shell(void)
 /* True only when the module was loaded by this call and stayed: the first
  * time the bubble is opened after a boot. A copy that finds itself already
  * there answers 80024501, as does one that could not install its hook. */
-static int load_shell_module(SceUID shell)
+static int load_shell_module(SceUID shell, int careful)
 {
     SceIoStat st;
     /* Without the shell module nothing clears a marker left by an earlier boot, and
      * the service would call a helper that is not there. Dropping it only turns
      * screenshots off. */
-    if (sceIoGetstat(NO_HOOK, &st) >= 0) {
-        say("launcher: %s exists; SceShell left alone", NO_HOOK);
+    if (sceIoGetstat(NO_HOOK, &st) >= 0 || careful) {
+        if (careful)
+            say("launcher: SceShell left alone this time");
+        else
+            say("launcher: %s exists; SceShell left alone", NO_HOOK);
         sceIoRemove(CAP_READY);
         return 0;
     }
@@ -124,8 +138,9 @@ static int load_shell_module(SceUID shell)
         sceIoRemove(CAP_READY);
         return 0;
     }
+    say("launcher: loading the shell module into SceShell pid %08X", (unsigned)shell);
     SceUID mod = taiLoadStartModuleForPid(shell, MOD_DST, 0, NULL, 0);
-    say("launcher: shell module into SceShell pid %08X -> %08X", (unsigned)shell, (unsigned)mod);
+    say("launcher: shell module -> %08X", (unsigned)mod);
     return mod >= 0;
 }
 
@@ -138,11 +153,15 @@ static int load_shell_module(SceUID shell)
  * once per boot: the SceShell module being loaded for the first time
  * (`first_open`). An earlier version compared boot times instead, which
  * drifts by however long the Vita has slept. */
-static void load_capture_module(SceUID shell, int first_open)
+static void load_capture_module(SceUID shell, int first_open, int careful)
 {
     SceIoStat st;
     if (sceIoGetstat(NO_CAPTURE, &st) >= 0) {
         say("launcher: %s exists; kernel helper not loaded", NO_CAPTURE);
+        return;
+    }
+    if (careful && first_open) {
+        say("launcher: kernel helper not loaded this time; no screenshots until the next boot");
         return;
     }
     if (!first_open) {
@@ -165,6 +184,7 @@ static void load_capture_module(SceUID shell, int first_open)
         say("launcher: copying the kernel helper failed (%08X)", (unsigned)n);
         return;
     }
+    say("launcher: loading the kernel helper");
     SceUID mod = taiLoadStartKernelModule(CAP_DST, 0, NULL, 0);
     say("launcher: kernel helper -> %08X", (unsigned)mod);
     if (mod < 0)
@@ -188,6 +208,64 @@ static void touch(const char *path)
     SceUID fd = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     if (fd >= 0)
         sceIoClose(fd);
+}
+
+static int exists(const char *path)
+{
+    SceIoStat st;
+    return sceIoGetstat(path, &st) >= 0;
+}
+
+/* How many opens in a row were not followed by a running service; adds this one. */
+static int count_open(void)
+{
+    SceIoStat st;
+    int before = 0;
+    sceClibMemset(&st, 0, sizeof st);
+    if (sceIoGetstat(ATTEMPTS, &st) >= 0)
+        before = (int)st.st_size;
+    SceUID fd = sceIoOpen(ATTEMPTS, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
+    if (fd >= 0) {
+        sceIoWrite(fd, "x", 1);
+        sceIoClose(fd);
+    }
+    return before;
+}
+
+/* Starts the service from here and stays until it has been seen running for
+ * 3 s (or 10 s have passed), so the service is not coming up while this app
+ * closes. Used only when no SceShell watchdog can start it. */
+static void start_service_directly(void)
+{
+    int rc = sceSysmoduleLoadModule(SCE_SYSMODULE_BG_APP_UTIL);
+    say("launcher: load BG_APP_UTIL -> %08X", (unsigned)rc);
+    say("launcher: starting the service");
+    /* VitaSDK's header says the mode must be 1, but 0 is what works on
+     * firmware 3.65; 1 is tried only if 0 is refused. */
+    rc = sceBgAppUtilStartBgApp(0);
+    say("launcher: StartBgApp(0) -> %08X", (unsigned)rc);
+    if (rc < 0) {
+        rc = sceBgAppUtilStartBgApp(1);
+        say("launcher: StartBgApp(1) -> %08X", (unsigned)rc);
+    }
+    int seen_at = -1;
+    for (int ms = 250; ms <= 10000; ms += 250) {
+        sceKernelDelayThread(250 * 1000);
+        SceUID pid = -1;
+        int running = sceAppMgrGetIdByName(&pid, SERVICE_ID) >= 0 && pid > 0;
+        if (running && seen_at < 0)
+            seen_at = ms;
+        if (!running && seen_at >= 0) {
+            say("launcher: service appeared after %d ms and was gone at %d ms", seen_at, ms);
+            return;
+        }
+        if (seen_at >= 0 && ms - seen_at >= 3000)
+            break;
+    }
+    if (seen_at >= 0)
+        say("launcher: service running since %d ms", seen_at);
+    else
+        say("launcher: service did not appear within 10 s");
 }
 
 static int l_held(void)
@@ -218,22 +296,35 @@ int main(void)
         return 0;
     }
 
+    /* Each open that was not followed by a running service makes the next
+     * one load less: first no kernel helper, then nothing in SceShell either,
+     * then nothing at all for one open. */
+    int unconfirmed = count_open();
+    if (unconfirmed > 0)
+        say("launcher: the last %d open(s) were not followed by a service that stayed up", unconfirmed);
+    if (unconfirmed >= 3) {
+        sceIoRemove(ATTEMPTS);
+        say("launcher: nothing loaded or started this time; the next open tries everything again");
+        sceKernelDelayThread(500 * 1000);
+        sceKernelExitProcess(0);
+        return 0;
+    }
+
     sceIoRemove(STOP_PATH);
+    sceIoRemove(START_NOW);
+    sceIoRemove(SHELL_READY);
     SceUID shell = find_shell();
     if (shell >= 0)
-        load_capture_module(shell, load_shell_module(shell));
+        load_capture_module(shell, load_shell_module(shell, unconfirmed >= 2), unconfirmed >= 1);
 
-    int rc = sceSysmoduleLoadModule(SCE_SYSMODULE_BG_APP_UTIL);
-    say("launcher: load BG_APP_UTIL -> %08X", (unsigned)rc);
-    /* VitaSDK's header says the mode must be 1, but 0 is what works on
-     * firmware 3.65; 1 is tried only if 0 is refused. */
-    rc = sceBgAppUtilStartBgApp(0);
-    say("launcher: StartBgApp(0) -> %08X", (unsigned)rc);
-    if (rc < 0) {
-        rc = sceBgAppUtilStartBgApp(1);
-        say("launcher: StartBgApp(1) -> %08X", (unsigned)rc);
-    }
     touch(KEEP_PATH);
+    if (exists(SHELL_READY)) {
+        /* The watchdog starts the service after this app has closed. */
+        touch(START_NOW);
+        say("launcher: asked the SceShell watchdog to start the service");
+    } else {
+        start_service_directly();
+    }
     say("launcher: exit");
     sceKernelDelayThread(500 * 1000);
     sceKernelExitProcess(0);

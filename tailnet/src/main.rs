@@ -69,6 +69,9 @@ const ACCEPT_STALL_LIMIT: Duration = Duration::from_secs(30);
 /// service. A pass is one second plus a file check.
 #[cfg(all(target_os = "vita", feature = "daemon"))]
 const MAIN_STALL_SECS: u32 = 45;
+/// Main-loop passes (one a second) after which an open of the launcher counts
+/// as having worked.
+const OPEN_CONFIRM_PASSES: u32 = 60;
 
 /// Whether the accept thread is making progress. The thread ticks it on
 /// every pass; the main loop reads it once a second.
@@ -131,6 +134,7 @@ fn log_panics() {
 }
 
 fn main() {
+    sys::trace::note(b"service: main entered\n");
     let _ = vita_fs::create_dir_all(std::path::Path::new(config::CONFIG_DIR));
     // Read the config before starting the logger so `log_level` applies to
     // every line; errors are logged once the logger is up.
@@ -152,6 +156,7 @@ fn main() {
             return;
         }
     }
+    sys::trace::note(b"service: config read, log writer started\n");
     uptime_ms();
     log_panics();
     info!(build = env!("BUILD_TIMESTAMP"), version = env!("CARGO_PKG_VERSION"), mode = MODE, "listener.startup");
@@ -199,8 +204,10 @@ fn run(loaded: Result<(ListenerConfig, bool), config::LoadError>) {
         info!(port = f.port, target = f.target_port(), kind = ?f.kind, max_conns = f.max_conns, "listener.forward");
     }
 
+    sys::trace::note(b"service: single-instance lock held; checking the capture helper\n");
     #[cfg(feature = "daemon")]
     let lcfg = with_capture(lcfg);
+    sys::trace::note(b"service: capture helper checked; starting the tailnet runtime\n");
     let lcfg = Arc::new(lcfg);
     let runtime = {
         let lcfg = Arc::clone(&lcfg);
@@ -249,9 +256,16 @@ fn run(loaded: Result<(ListenerConfig, bool), config::LoadError>) {
         let started = sys::stall::start(MAIN_STALL_SECS);
         info!(started, limit_secs = MAIN_STALL_SECS, "listener.stall_monitor");
     }
+    sys::trace::note(b"service: main loop running\n");
+    let mut passes = 0u32;
     while !runtime.is_finished() {
         #[cfg(all(target_os = "vita", feature = "daemon"))]
         sys::stall::tick();
+        // The launcher counts opens until the service has stayed up this long.
+        passes = passes.wrapping_add(1);
+        if passes >= OPEN_CONFIRM_PASSES && passes % 10 == 0 {
+            sys::trace::confirm_open();
+        }
         let stalled = ACCEPT_BEAT.stalled(uptime_ms(), ACCEPT_STALL_LIMIT);
         // Nothing can reach the service now, so ending it is the only
         // remote way out: the SceShell watchdog starts a fresh one.
@@ -405,6 +419,7 @@ impl Session {
         // nothing accepting from them are exactly the stall to catch.
         if bound {
             ACCEPT_BEAT.start(uptime_ms());
+            sys::trace::note(b"service: on the tailnet, ports bound\n");
         }
         Session { shared, accept }
     }

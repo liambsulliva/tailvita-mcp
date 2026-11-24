@@ -98,6 +98,27 @@ that file on a normal start and removes it on an L-held stop. Measured: the
 tailnet is back about 25 s after a game launch, with nobody touching the
 Vita.
 
+The launcher does not start the service itself. It leaves `start-now` and
+closes, and the watchdog starts the service about a second after the
+launcher is gone. On 2026-11-24 the Vita rebooted within 5 s of three opens
+in which the launcher started the service and then closed half a second
+later; the launcher logged every step and the service logged nothing. A
+service coming up while its launcher closes is the suspected cause (not
+confirmed), and the watchdog's own starts have not shown it. The launcher
+starts the service itself only when no watchdog is loaded, and then stays
+open until the service has run for 3 s.
+
+Each open adds a byte to `open-attempts`; the service removes the file after
+a minute up. An open that finds bytes there follows opens that did not lead
+to a running service, and loads less: after one, no kernel helper (no
+screenshots until the next boot); after two, nothing in SceShell either;
+after three, nothing at all for that one open, and the count starts again.
+
+The service writes its start-up steps (`service: main entered` and so on)
+straight into `launcher.log`, each with its own open, write and close, so
+they are on the card even if the Vita dies a moment later. Its own log goes
+through a queue and showed nothing for the three opens above.
+
 The app (TVIT00011) and the service share one node key and one log, so only
 one may run: each binds `127.0.0.1:41338` and the second one exits with
 `listener.already_running`. Close the app before starting the service. The
@@ -163,7 +184,8 @@ Files that switch things off, in `ux0:data/tailnet-listener/`:
 `no-shell-module` (the launcher leaves SceShell alone and loads no kernel
 helper), `no-capture` (the kernel helper is not loaded; it counts on the
 first open after a boot), `stop` (the service exits; the launcher removes it
-on a normal start).
+on a normal start). Files the parts leave for each other there: `keepalive`,
+`start-now`, `shell-ready`, `capture2-ready` and `open-attempts`.
 
 If something goes wrong: the bubble's parts live only in memory, so a
 restart of the Vita removes the SceShell module and the kernel helper, and
@@ -204,6 +226,20 @@ Open:
   service. Not confirmed. The watchdog no longer gives up: the wait between
   starts doubles from 15 s to 5 min (that module is replaced at the next
   reboot).
+- 2026-11-24, three times: the Vita rebooted (no crash dump) while a file
+  of more than about 300 KB went through the tailnet FTP forward. Once it
+  was about a second after a 2.1 MB upload ended and the next file's data
+  connection opened; once the service had logged almost nothing for 80 s
+  first. Each time a second FTP session from another client was open. Cause
+  unknown. The same day a 4.3 MB download straight from VitaCompanion on
+  the LAN, with the service not running, went through.
+- Early the same day every tailnet port refused connections while pings
+  were answered: the main loop, the accept thread and a connection thread
+  had all gone silent in the same second. Cause unknown. The service now
+  ends itself when that happens (`sys::stall`) and the watchdog starts a
+  fresh one.
+- The log is rotated by bytes written in one run, so a service that is
+  restarted often never rotates it; `listener.log` reached 4.3 MB.
 - Whether the service reconnects by itself after a change of network is
   untested: it was not running during the one change so far.
 - The first time the bubble was opened after a game had ended the service,
