@@ -4,7 +4,8 @@
 //! (TVIT00010) registered, then forwards tailnet TCP connections to the
 //! companion's loopback services: FTP on 1337 and the command port on
 //! 1338. Runs while the app is open; there is no UI, progress goes to
-//! `ux0:data/tailnet-listener/listener.log`.
+//! `ux0:data/tailnet-listener/listener.log`. Apps on the Vita can add
+//! forwards at run time through the local API (`api.rs`).
 
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -16,15 +17,18 @@ use netstack::TcpListener;
 use tailscale_vita::{run_supervised, Runtime};
 use vita_log::{error, info, warn, LogConfig, LogError};
 
+mod api;
 mod bridge;
 #[cfg(feature = "daemon")]
 mod capture;
 mod config;
+mod forwards;
 mod ftp;
 mod sys;
 
 use bridge::{Shared, Slot};
 use config::{ForwardKind, ListenerConfig};
+use forwards::REGISTRY;
 
 #[cfg(target_os = "vita")]
 const LOG_PATH: &str = "ux0:data/tailnet-listener/listener.log";
@@ -235,6 +239,9 @@ fn run(loaded: Result<(ListenerConfig, bool), config::LoadError>) {
     sys::trace::note(b"service: single-instance lock held; checking the capture helper\n");
     #[cfg(feature = "daemon")]
     let lcfg = with_capture(lcfg);
+    let mut reserved: Vec<u16> = lcfg.forwards.iter().map(|f| f.port).collect();
+    reserved.extend([api::API_PORT, INSTANCE_LOCK_PORT]);
+    api::start(reserved, &REGISTRY);
     sys::trace::note(b"service: capture helper checked; starting the tailnet runtime\n");
     let lcfg = Arc::new(lcfg);
     let runtime = {
@@ -378,6 +385,8 @@ struct PortListener {
     is_ftp: bool,
     max_conns: usize,
     active: Arc<AtomicUsize>,
+    /// Added through the local API, not config.toml.
+    added: bool,
 }
 
 /// Listeners and connections bound to one runtime incarnation.
@@ -417,6 +426,7 @@ impl Session {
                         is_ftp: f.kind == ForwardKind::Ftp,
                         max_conns: f.max_conns,
                         active: Arc::new(AtomicUsize::new(0)),
+                        added: false,
                     });
                 }
                 Err(e) => warn!(port = f.port, error = %e, "listener.bind_failed"),
@@ -424,9 +434,10 @@ impl Session {
         }
 
         let bound = !listeners.is_empty();
-        let accept = if listeners.is_empty() {
-            None
-        } else {
+        // Forwards added through the API bind on the accept thread, which
+        // also runs when no config.toml port could be bound.
+        REGISTRY.mark_all_pending();
+        let accept = {
             let sh = Arc::clone(&shared);
             match thread::Builder::new()
                 .name("accept".into())
@@ -462,6 +473,7 @@ impl Drop for Session {
             let _ = h.join();
         }
         ACCEPT_BEAT.stop();
+        REGISTRY.mark_all_pending();
         let deadline = Instant::now() + SESSION_DRAIN;
         while self.shared.live.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(50));
@@ -474,9 +486,62 @@ impl Drop for Session {
     }
 }
 
-fn accept_loop(sh: Arc<Shared>, listeners: Vec<PortListener>) {
+/// Bind the API's forwards that have no listener yet and drop the ones the
+/// API removed. Runs on the accept thread, which owns the listeners.
+fn sync_added(sh: &Shared, listeners: &mut Vec<PortListener>) {
+    let (_, wanted) = REGISTRY.snapshot();
+    listeners.retain(|l| {
+        let keep = !l.added || wanted.iter().any(|e| e.port == l.port);
+        if !keep {
+            info!(port = l.port, "listener.forward.removed");
+        }
+        keep
+    });
+    for e in wanted {
+        if listeners.iter().any(|l| l.port == e.port) {
+            if e.state != forwards::State::Listening {
+                REGISTRY.set_state(e.port, forwards::State::Listening);
+            }
+            continue;
+        }
+        if matches!(e.state, forwards::State::Failed(_)) {
+            continue;
+        }
+        match TcpListener::bind_handle(&sh.stack, e.port, forwards::POOL) {
+            Ok(listener) => {
+                info!(port = e.port, "listener.forward.added");
+                listeners.push(PortListener {
+                    listener,
+                    port: e.port,
+                    target: e.port,
+                    is_ftp: true,
+                    max_conns: forwards::MAX_CONNS,
+                    active: Arc::new(AtomicUsize::new(0)),
+                    added: true,
+                });
+                REGISTRY.set_state(e.port, forwards::State::Listening);
+            }
+            Err(err) => {
+                warn!(port = e.port, error = %err, "listener.forward.bind_failed");
+                REGISTRY.set_state(e.port, forwards::State::Failed(err.to_string()));
+            }
+        }
+    }
+}
+
+fn accept_loop(sh: Arc<Shared>, mut listeners: Vec<PortListener>) {
     let mut accepted = 0u32;
+    let mut seen = None;
     while !sh.stop.load(Ordering::Acquire) {
+        let generation = REGISTRY.generation();
+        if seen != Some(generation) {
+            seen = Some(generation);
+            sync_added(&sh, &mut listeners);
+        }
+        if listeners.is_empty() {
+            ACCEPT_BEAT.tick(uptime_ms());
+            thread::sleep(ACCEPT_SLICE);
+        }
         for l in &listeners {
             ACCEPT_BEAT.tick(uptime_ms());
             match l.listener.accept_timeout(ACCEPT_SLICE) {

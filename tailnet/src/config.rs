@@ -234,6 +234,10 @@ impl ListenerConfig {
         rc.suprx_host_only = false;
         rc.run_window_secs = None;
         rc.tailnet.want_running = true;
+        // Upstream's LocalAPI answers logout, down and up from any app on
+        // the Vita with no token. Nothing here uses it, and its port is the
+        // listener's own token-checked API now (api.rs).
+        rc.localapi_port = None;
         if !self.keep_tailscale_services {
             rc.ftp.enabled = false;
             rc.taildrop.enabled = false;
@@ -332,6 +336,7 @@ mod tests {
         assert_eq!(rc.auth_key, "secret");
         assert!(!rc.ftp.enabled);
         assert!(rc.tailnet.want_running);
+        assert_eq!(rc.localapi_port, None, "upstream's unauthenticated LocalAPI stays off");
     }
 
     #[test]

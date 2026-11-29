@@ -15,6 +15,11 @@ vita-fs        = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "
 
 serde = { version = "1", features = ["derive"] }
 toml  = { version = "0.8", default-features = false, features = ["parse"] }
+# Local API (src/api.rs). All three are in the lock file already through
+# tailscale-vita and ring.
+serde_json = "1"
+httparse   = "1"
+getrandom  = "0.2"
 # Screenshot port of the background service (src/capture.rs).
 jpeg-encoder = { version = "0.6", default-features = false, features = ["std"], optional = true }
 

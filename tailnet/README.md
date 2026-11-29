@@ -62,9 +62,18 @@ counts and free user, CDRAM and phycont memory.
   and rewrites the `227` address to the tailnet IP. `PORT`/`EPRT` are
   refused with `502`, because the companion can't dial a tailnet peer.
 
+## Local API
+
+Apps on the Vita can add tailnet forwards at run time through a
+token-checked HTTP API on `127.0.0.1:41112`. The token is in
+`ux0:data/tailscale-vita-api/token`. See [API.md](API.md). The listener
+turns off upstream tailscale-vita's LocalAPI, which answered `logout`,
+`down` and `up` from any app with no token.
+
 ## Memory
 
-- Thread stacks: 256 KiB for the runtime, 64 KiB for accept, 64 KiB for each connection pump, 32 KiB for each loopback reader.
+- Thread stacks: 256 KiB for the runtime, 64 KiB for accept, 64 KiB for the local API, 64 KiB for each connection pump, 32 KiB for each loopback reader.
+- A forward added through the local API keeps 1 socket listening (32 KiB), and there are at most 2.
 - netstack fixes each tailnet socket at 16 KiB rx + 16 KiB tx (`netstack::buf`, not configurable at this rev).
 - Each port keeps `listen_pool` sockets listening (default `max_conns`, at most 4): that many
   connections can arrive at the same moment. The defaults hold 2 on 1337 and 4 on 1338,

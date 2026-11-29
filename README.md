@@ -72,5 +72,5 @@ To recover from a bootloop: boot without plugins, open VitaShell, and copy the b
 
 - Each component keeps its own build tool at its root: CMake for `vitacompanion/`, Cargo for Rust crates, and `uv` for Python servers.
 - Builds run on the Mac with `~/.dotagents/bin/mac-run`; the NAS takes only short builds when the Mac is unavailable. The Mac's VitaSDK has `libk` installed (needed by 1.10's user module).
-- Each subtree keeps its upstream license and notices.
+- The repo's own code is under the MIT licence in [LICENSE](LICENSE). Each subtree keeps its upstream license and notices.
 - Secrets never go in the repo: auth keys, device tokens and `*.priv` files are ignored by `.gitignore`. Never read or print `ux0:/data/tailscale-vita/config.toml`; it holds the Tailscale auth key.
