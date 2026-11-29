@@ -21,6 +21,11 @@ Changes from upstream:
    workspace values. `examples/host_diagnostic.rs` and its tracing
    dev-dependencies are left out.
 
+3. **Own node name** (`src/netmap.rs`). `NetMap::apply` keeps the `Name`
+   of our own node from the map response, and `netmap::self_name()`
+   returns it. The listener's local API reports it as the Vita's MagicDNS
+   name (`tailnet/API.md`, `GET /node`).
+
 To refresh: copy `crates/ts-control/src` from the new upstream rev, re-apply
-change 1 (or drop it if upstream has fixed range parsing), and update the
+changes 1 and 3 (drop 1 if upstream has fixed range parsing), and update the
 versions in `Cargo.toml` from upstream's `[workspace.dependencies]`.

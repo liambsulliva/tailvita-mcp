@@ -1,5 +1,6 @@
 //! The listener's local HTTP API on `127.0.0.1:41112`, for apps on the Vita
-//! (VitDirStat first). It adds and removes tailnet forwards at run time.
+//! (VitDirStat first). It reports the Vita's tailnet state and address, and
+//! adds and removes tailnet forwards at run time.
 //!
 //! Every request must come from loopback and carry the token that the
 //! listener writes to `TOKEN_PATH` at start-up, as `Authorization: Bearer
@@ -35,6 +36,22 @@ const MAX_HEAD: usize = 4096;
 const MAX_BODY: usize = 1024;
 const MAX_HEADERS: usize = 24;
 
+/// The Vita on the tailnet, as `GET /node` reports it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Node {
+    pub up: bool,
+    pub ip: Option<Ipv4Addr>,
+    /// MagicDNS name without the trailing dot.
+    pub name: Option<String>,
+}
+
+/// Turns the `Name` control sends for our node into a MagicDNS name: drops
+/// the trailing dot, and gives `None` for a bare host name.
+pub fn magicdns_name(raw: &str) -> Option<String> {
+    let name = raw.trim().trim_end_matches('.');
+    (name.contains('.') && !name.starts_with('.')).then(|| name.to_string())
+}
+
 pub struct Api {
     pub token: String,
     /// Ports an app may not take: config.toml forwards, this API's port and
@@ -42,6 +59,7 @@ pub struct Api {
     pub reserved: Vec<u16>,
     pub registry: &'static Registry,
     pub bind_wait: Duration,
+    pub node: fn() -> Node,
 }
 
 pub struct Request {
@@ -84,7 +102,7 @@ fn token_matches(given: &str, want: &str) -> bool {
 
 /// Bind the API, write a fresh token and serve on a thread of its own. A
 /// failure leaves the API off and the forwarding running.
-pub fn start(reserved: Vec<u16>, registry: &'static Registry) -> bool {
+pub fn start(reserved: Vec<u16>, registry: &'static Registry, node: fn() -> Node) -> bool {
     // An old token must not outlive the process that issued it.
     let _ = vita_fs::remove_file(Path::new(TOKEN_PATH));
     let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, API_PORT)) {
@@ -106,7 +124,7 @@ pub fn start(reserved: Vec<u16>, registry: &'static Registry) -> bool {
         error!(path = TOKEN_PATH, error = %e, "api.token.write_failed");
         return false;
     }
-    let api = Api { token, reserved, registry, bind_wait: BIND_WAIT };
+    let api = Api { token, reserved, registry, bind_wait: BIND_WAIT, node };
     match thread::Builder::new().name("api".into()).stack_size(API_STACK).spawn(move || serve(listener, api)) {
         Ok(_) => {
             info!(port = API_PORT, token_path = TOKEN_PATH, "api.listen");
@@ -277,6 +295,18 @@ pub fn handle(req: &Request, api: &Api) -> Response {
         return error_reply(401, "missing or wrong token");
     }
     match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/node") => {
+            let n = (api.node)();
+            reply(
+                200,
+                json!({
+                    "tailnet": if n.up { "up" } else { "down" },
+                    "ip": n.ip.map(|ip| ip.to_string()),
+                    "name": n.name,
+                }),
+            )
+        }
+        (_, "/node") => error_reply(405, "use GET"),
         ("GET", "/forward") => {
             let list: Vec<_> = api.registry.list().iter().map(|e| entry_json(e.port, &e.state)).collect();
             reply(200, json!({ "forwards": list }))
@@ -345,7 +375,35 @@ mod tests {
             reserved: vec![1337, 1338, 1339, API_PORT, 41338],
             registry: Box::leak(Box::new(Registry::new())),
             bind_wait: Duration::from_millis(20),
+            node: Node::default,
         }
+    }
+
+    // Made-up values only: the repo is public.
+    fn node_up() -> Node {
+        Node { up: true, ip: Some(Ipv4Addr::new(100, 64, 0, 7)), name: Some("vita.example.ts.net".into()) }
+    }
+
+    #[test]
+    fn node_reports_the_tailnet_state_and_address() {
+        let r = handle(&req("GET", "/node", Some(TOKEN), ""), &api());
+        assert_eq!(r, reply(200, json!({ "tailnet": "down", "ip": null, "name": null })));
+
+        let up = Api { node: node_up, ..api() };
+        let r = handle(&req("GET", "/node", Some(TOKEN), ""), &up);
+        assert_eq!(r, reply(200, json!({ "tailnet": "up", "ip": "100.64.0.7", "name": "vita.example.ts.net" })));
+
+        assert_eq!(handle(&req("POST", "/node", Some(TOKEN), ""), &up).status, 405);
+    }
+
+    #[test]
+    fn magicdns_names_lose_the_trailing_dot_and_bare_names_are_none() {
+        assert_eq!(magicdns_name("vita.example.ts.net.").as_deref(), Some("vita.example.ts.net"));
+        assert_eq!(magicdns_name("vita.example.ts.net").as_deref(), Some("vita.example.ts.net"));
+        assert_eq!(magicdns_name("vita"), None);
+        assert_eq!(magicdns_name("vita."), None);
+        assert_eq!(magicdns_name(""), None);
+        assert_eq!(magicdns_name("."), None);
     }
 
     fn req(method: &str, target: &str, bearer: Option<&str>, body: &str) -> Request {
@@ -371,7 +429,13 @@ mod tests {
     #[test]
     fn every_endpoint_needs_the_token() {
         let api = api();
-        for (m, p) in [("GET", "/forward"), ("POST", "/forward"), ("DELETE", "/forward?port=2121"), ("POST", "/logout")] {
+        for (m, p) in [
+            ("GET", "/node"),
+            ("GET", "/forward"),
+            ("POST", "/forward"),
+            ("DELETE", "/forward?port=2121"),
+            ("POST", "/logout"),
+        ] {
             assert_eq!(handle(&req(m, p, None, ""), &api).status, 401, "{m} {p} without a token");
             assert_eq!(handle(&req(m, p, Some("nope"), ""), &api).status, 401, "{m} {p} with a wrong token");
             let near = format!("{}0", &TOKEN[..63]);
@@ -478,6 +542,11 @@ mod tests {
 
         let out = roundtrip(addr, "GET /forward HTTP/1.1\r\nHost: x\r\n\r\n");
         assert!(out.starts_with("HTTP/1.1 401 Unauthorized\r\n"), "{out}");
+
+        let out = roundtrip(addr, "GET /node HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert!(out.starts_with("HTTP/1.1 401 Unauthorized\r\n"), "{out}");
+        let out = roundtrip(addr, &format!("GET /node HTTP/1.1\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"));
+        assert!(out.starts_with("HTTP/1.1 200 OK\r\n"), "{out}");
 
         let out = roundtrip(addr, &format!("DELETE /forward?port=2121 HTTP/1.1\r\nauthorization: bearer {TOKEN}\r\n\r\n"));
         assert!(out.starts_with("HTTP/1.1 200 OK\r\n"), "{out}");

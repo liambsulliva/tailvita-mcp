@@ -9,12 +9,12 @@
 
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use netstack::TcpListener;
-use tailscale_vita::{run_supervised, Runtime};
+use tailscale_vita::{run_supervised, OnlineState, Runtime};
 use vita_log::{error, info, warn, LogConfig, LogError};
 
 mod api;
@@ -241,7 +241,7 @@ fn run(loaded: Result<(ListenerConfig, bool), config::LoadError>) {
     let lcfg = with_capture(lcfg);
     let mut reserved: Vec<u16> = lcfg.forwards.iter().map(|f| f.port).collect();
     reserved.extend([api::API_PORT, INSTANCE_LOCK_PORT]);
-    api::start(reserved, &REGISTRY);
+    api::start(reserved, &REGISTRY, node_now);
     sys::trace::note(b"service: capture helper checked; starting the tailnet runtime\n");
     let lcfg = Arc::new(lcfg);
     let runtime = {
@@ -389,6 +389,21 @@ struct PortListener {
     added: bool,
 }
 
+type NodeFn = Arc<dyn Fn() -> api::Node + Send + Sync>;
+
+/// How the current session reads the node for the local API; `None` while
+/// no runtime incarnation is up.
+static NODE: Mutex<Option<NodeFn>> = Mutex::new(None);
+
+fn set_node(f: Option<NodeFn>) {
+    *NODE.lock().unwrap_or_else(|e| e.into_inner()) = f;
+}
+
+fn node_now() -> api::Node {
+    let f = NODE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    f.map_or_else(api::Node::default, |f| f())
+}
+
 /// Listeners and connections bound to one runtime incarnation.
 /// `run_supervised` drops it before tearing that runtime down.
 struct Session {
@@ -399,6 +414,17 @@ struct Session {
 impl Session {
     fn start(rt: &Runtime, cfg: &ListenerConfig) -> Session {
         let snapshot = rt.snapshot();
+        let node_snapshot = Arc::clone(&snapshot);
+        set_node(Some(Arc::new(move || {
+            let s = node_snapshot.read();
+            let ip = s.our_addrs.first().map(|a| a.addr);
+            api::Node {
+                // Degraded is a slow link, not a lost one: forwards still work.
+                up: ip.is_some() && matches!(s.lifecycle, OnlineState::Online | OnlineState::Degraded),
+                ip,
+                name: ts_control::netmap::self_name().and_then(|n| api::magicdns_name(&n)),
+            }
+        })));
         let tailnet_ip: bridge::IpSource = Arc::new(move || -> Option<Ipv4Addr> {
             snapshot.read().our_addrs.first().map(|a| a.addr)
         });
@@ -474,6 +500,7 @@ impl Drop for Session {
         }
         ACCEPT_BEAT.stop();
         REGISTRY.mark_all_pending();
+        set_node(None);
         let deadline = Instant::now() + SESSION_DRAIN;
         while self.shared.live.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(50));

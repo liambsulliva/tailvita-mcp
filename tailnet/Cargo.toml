@@ -12,6 +12,8 @@ tailscale-vita = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "
 netstack       = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
 vita-log       = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
 vita-fs        = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
+# Our node's name for the local API (vendor/ts-control/PATCHES.md, change 3).
+ts-control     = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
 
 serde = { version = "1", features = ["derive"] }
 toml  = { version = "0.8", default-features = false, features = ["parse"] }

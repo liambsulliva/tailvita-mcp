@@ -1128,6 +1128,7 @@ dependencies = [
  "serde_json",
  "tailscale-vita",
  "toml",
+ "ts-control",
  "vita-fs",
  "vita-log",
 ]

@@ -105,6 +105,25 @@ pub struct UserProfile {
     pub display_name: String,
 }
 
+/// tailvita-mcp patch (PATCHES.md, change 3): our own node's `Name` from
+/// the last map that carried it, such as `vita.example.ts.net.`. The
+/// runtime's snapshot leaves it out, and the listener's local API reports it.
+static SELF_NAME: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+fn set_self_name(name: &str) {
+    let mut g = SELF_NAME.lock().unwrap_or_else(|e| e.into_inner());
+    if *g != name {
+        g.clear();
+        g.push_str(name);
+    }
+}
+
+/// Our own node's name as control sent it, or `None` before the first map.
+pub fn self_name() -> Option<String> {
+    let g = SELF_NAME.lock().unwrap_or_else(|e| e.into_inner());
+    (!g.is_empty()).then(|| g.clone())
+}
+
 #[derive(Default)]
 pub struct NetMap {
     pub our_addrs: Vec<AllowedIp>,
@@ -180,6 +199,9 @@ impl NetMap {
         }
 
         if let Some(node) = &resp.node {
+            if !node.name.is_empty() {
+                set_self_name(&node.name);
+            }
             // Diagnostic for the M14 DiscoKey-zero issue: dump what
             // Tailscale's server says our own Node record looks like.
             // If our disco_key is zeros here, it confirms server-side
@@ -853,6 +875,21 @@ mod tests {
         // IPv6 is filtered out; only IPv4 makes it through parse_ipv4_cidr.
         assert_eq!(nm.our_addrs.len(), 1);
         assert_eq!(nm.our_addrs[0].addr, Ipv4Addr::new(100, 64, 0, 1));
+    }
+
+    #[test]
+    fn apply_keeps_our_own_node_name() {
+        let mut nm = NetMap::default();
+        let resp = MapResponseWire {
+            node: Some(NodeWire { id: 1, name: "vita.example.ts.net.".into(), ..Default::default() }),
+            ..Default::default()
+        };
+        nm.apply(&resp);
+        assert_eq!(self_name().as_deref(), Some("vita.example.ts.net."));
+        // A frame whose node has no name leaves the last one in place.
+        let resp = MapResponseWire { node: Some(NodeWire { id: 1, ..Default::default() }), ..Default::default() };
+        nm.apply(&resp);
+        assert_eq!(self_name().as_deref(), Some("vita.example.ts.net."));
     }
 
     fn profile(id: i64, login: &str) -> UserProfileWire {

@@ -1,7 +1,8 @@
 # Local API
 
 The tailnet listener answers HTTP on `127.0.0.1:41112`, on the Vita only. An
-app on the Vita uses it to put one of its own TCP ports on the tailnet, for
+app on the Vita uses it to learn whether the tailnet is up and the Vita's
+address on it, and to put one of its own TCP ports on the tailnet, for
 example VitDirStat's FTP server on 2121. Both builds serve it: the Tailnet
 Daemon (TVIT00013, service TVIT00014) and the foreground app (TVIT00011).
 The code is in [`src/api.rs`](src/api.rs) and [`src/forwards.rs`](src/forwards.rs).
@@ -33,8 +34,34 @@ the Tailscale auth key.
 
 Every request needs the token, or the answer is `401`. The API listens on
 loopback only, and answers `403` to any peer that isn't loopback. Answers are JSON with
-`Connection: close`, one request per connection. Errors look like
+`Connection: close`, one request per connection. The values in the
+examples below are made up. Errors look like
 `{"error":"..."}`.
+
+### Tailnet state and address
+
+```
+GET /node HTTP/1.1
+Authorization: Bearer <token>
+```
+
+`200` with:
+
+```json
+{"tailnet":"up","ip":"100.64.0.7","name":"vita.example.ts.net"}
+```
+
+| Field | Value |
+| --- | --- |
+| `tailnet` | `"up"` when the Vita has a tailnet address and the link is live or only slow. `"down"` while it connects, after it lost the link, when the node needs a login, or while the tailnet is restarting. |
+| `ip` | The Vita's tailnet IPv4 as a string, or `null` before control has assigned one. |
+| `name` | The Vita's MagicDNS name, without the trailing dot, or `null` before the first map from control or when the name is a bare host name. |
+
+A forward added while `tailnet` is `"down"` answers `202` and binds once the
+tailnet is up. An app can check `/node` first and show the tailnet as offline
+instead. Peers reach a forward at either `ip` or `name`.
+
+Any other method on `/node` gets `405`.
 
 ### Add a forward
 

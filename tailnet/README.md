@@ -64,8 +64,9 @@ counts and free user, CDRAM and phycont memory.
 
 ## Local API
 
-Apps on the Vita can add tailnet forwards at run time through a
-token-checked HTTP API on `127.0.0.1:41112`. The token is in
+Apps on the Vita can read the tailnet state and the Vita's tailnet address,
+and add tailnet forwards at run time, through a token-checked HTTP API on
+`127.0.0.1:41112`. The token is in
 `ux0:data/tailscale-vita-api/token`. See [API.md](API.md). The listener
 turns off upstream tailscale-vita's LocalAPI, which answered `logout`,
 `down` and `up` from any app with no token.
