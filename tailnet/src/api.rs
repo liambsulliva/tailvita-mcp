@@ -476,6 +476,7 @@ mod tests {
     fn a_bound_forward_answers_201_and_a_failed_bind_500() {
         let api = api();
         let reg = api.registry;
+        reg.session_started();
         let t = thread::spawn(move || {
             while reg.list().is_empty() {
                 thread::sleep(Duration::from_millis(1));

@@ -65,6 +65,8 @@ pub enum Added {
 struct Inner {
     generation: u64,
     entries: Vec<Entry>,
+    /// Whether a session's accept thread is there to bind forwards.
+    session: bool,
 }
 
 pub struct Registry {
@@ -76,7 +78,10 @@ pub static REGISTRY: Registry = Registry::new();
 
 impl Registry {
     pub const fn new() -> Self {
-        Registry { inner: Mutex::new(Inner { generation: 0, entries: Vec::new() }), settled: Condvar::new() }
+        Registry {
+            inner: Mutex::new(Inner { generation: 0, entries: Vec::new(), session: false }),
+            settled: Condvar::new(),
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -142,24 +147,37 @@ impl Registry {
         self.settled.notify_all();
     }
 
+    /// A session is up: its accept thread binds every forward again.
+    pub fn session_started(&self) {
+        self.reset(true);
+    }
+
     /// The session is gone: every forward waits for the next one.
-    pub fn mark_all_pending(&self) {
+    pub fn session_ended(&self) {
+        self.reset(false);
+    }
+
+    fn reset(&self, session: bool) {
         let mut g = self.lock();
         for e in g.entries.iter_mut() {
             e.state = State::Pending;
         }
+        g.session = session;
         g.generation += 1;
+        drop(g);
+        self.settled.notify_all();
     }
 
     /// Wait up to `timeout` for `port` to leave `Pending`. Returns its state
-    /// then, or `None` if it was removed meanwhile.
+    /// then, or `None` if it was removed meanwhile. With no session up
+    /// nothing can bind it, so it returns `Pending` at once.
     pub fn wait_settled(&self, port: u16, timeout: Duration) -> Option<State> {
         let deadline = Instant::now() + timeout;
         let mut g = self.lock();
         loop {
             let state = g.entries.iter().find(|e| e.port == port)?.state.clone();
             let now = Instant::now();
-            if state != State::Pending || now >= deadline {
+            if state != State::Pending || !g.session || now >= deadline {
                 return Some(state);
             }
             g = self.settled.wait_timeout(g, deadline - now).unwrap_or_else(|e| e.into_inner()).0;
@@ -213,6 +231,7 @@ mod tests {
     #[test]
     fn wait_settled_returns_the_state_the_accept_thread_sets() {
         let r: &'static Registry = Box::leak(Box::new(Registry::new()));
+        r.session_started();
         r.add(2121, &[]).unwrap();
         assert_eq!(r.wait_settled(2121, Duration::ZERO), Some(State::Pending));
         let t = std::thread::spawn(move || {
@@ -230,8 +249,22 @@ mod tests {
         r.add(2121, &[]).unwrap();
         r.set_state(2121, State::Listening);
         let g = r.generation();
-        r.mark_all_pending();
+        r.session_started();
         assert_eq!(r.list()[0].state, State::Pending);
         assert!(r.generation() > g);
+    }
+
+    #[test]
+    fn with_no_session_up_a_forward_does_not_wait_for_a_bind() {
+        let r = Registry::new();
+        r.add(2121, &[]).unwrap();
+        let t = Instant::now();
+        assert_eq!(r.wait_settled(2121, Duration::from_secs(5)), Some(State::Pending));
+        assert!(t.elapsed() < Duration::from_secs(1));
+        r.session_started();
+        r.session_ended();
+        let t = Instant::now();
+        assert_eq!(r.wait_settled(2121, Duration::from_secs(5)), Some(State::Pending));
+        assert!(t.elapsed() < Duration::from_secs(1));
     }
 }

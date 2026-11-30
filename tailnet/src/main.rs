@@ -462,7 +462,7 @@ impl Session {
         let bound = !listeners.is_empty();
         // Forwards added through the API bind on the accept thread, which
         // also runs when no config.toml port could be bound.
-        REGISTRY.mark_all_pending();
+        REGISTRY.session_started();
         let accept = {
             let sh = Arc::clone(&shared);
             match thread::Builder::new()
@@ -499,7 +499,7 @@ impl Drop for Session {
             let _ = h.join();
         }
         ACCEPT_BEAT.stop();
-        REGISTRY.mark_all_pending();
+        REGISTRY.session_ended();
         set_node(None);
         let deadline = Instant::now() + SESSION_DRAIN;
         while self.shared.live.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
@@ -559,7 +559,10 @@ fn sync_added(sh: &Shared, listeners: &mut Vec<PortListener>) {
 fn accept_loop(sh: Arc<Shared>, mut listeners: Vec<PortListener>) {
     let mut accepted = 0u32;
     let mut seen = None;
+    let mut next = 0usize;
     while !sh.stop.load(Ordering::Acquire) {
+        // Checked before every listener, not once a pass, so a forward the
+        // API adds binds within one accept slice.
         let generation = REGISTRY.generation();
         if seen != Some(generation) {
             seen = Some(generation);
@@ -568,8 +571,14 @@ fn accept_loop(sh: Arc<Shared>, mut listeners: Vec<PortListener>) {
         if listeners.is_empty() {
             ACCEPT_BEAT.tick(uptime_ms());
             thread::sleep(ACCEPT_SLICE);
+            continue;
         }
-        for l in &listeners {
+        if next >= listeners.len() {
+            next = 0;
+        }
+        let l = &listeners[next];
+        next += 1;
+        {
             ACCEPT_BEAT.tick(uptime_ms());
             match l.listener.accept_timeout(ACCEPT_SLICE) {
                 Ok((mut stream, peer)) => {

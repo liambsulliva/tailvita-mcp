@@ -94,6 +94,13 @@ with `127.0.0.1` or its LAN address. `PORT` and `EPRT` are refused with `502`.
 
 At most 2 forwards exist at once. Each allows 2 control connections at once.
 
+**Answer time.** With the tailnet up, the answer comes once the port is
+bound, normally within about 200 ms. The listener waits at most 3 s for the
+bind. With no tailnet session, as while the tailnet restarts, `202` comes at
+once. Give this request a read timeout of at least 4 s. After a timeout or a
+broken connection, the forward may exist anyway, so send `DELETE` for the
+port before giving up.
+
 ### Remove a forward
 
 ```
@@ -114,7 +121,8 @@ Authorization: Bearer <token>
 
 `200` with `{"forwards":[{"port":2121,"kind":"ftp","state":"listening"}]}`.
 `state` is `listening`, `pending` (no tailnet yet) or `failed` (with an
-`error` field).
+`error` field). A `failed` forward stays in the list but carries nothing,
+so treat it as missing. `POST` it again to retry the bind.
 
 ## How long a forward lasts
 
@@ -124,9 +132,19 @@ when the tailnet is up. It does not survive a restart of the listener, which
 also changes the token. An app should:
 
 1. read the token and `POST /forward` when it starts serving,
-2. `DELETE /forward?port=...` when it stops,
+2. `DELETE /forward?port=...` when it stops, and when it quits,
 3. `POST` again after a `401`, a refused connection, or a list that doesn't
-   show its port, since all three mean the listener restarted.
+   show its port, since all three mean the listener restarted. A `POST` for
+   a forward that exists is safe, so an app may simply repeat it.
+
+An app that is closed from the home screen gets no chance to send `DELETE`,
+and its forward stays until the listener restarts. That forward still takes
+one of the 2 places. An app that may do this should save the port it
+forwarded and `DELETE` it at its next start, before it adds a new one.
+
+Don't check for the forward and then add it again in a second thread while
+the app may be stopping. The `DELETE` can land between the check and the
+`POST`, which leaves a forward the app no longer serves.
 
 ## What's gone
 
