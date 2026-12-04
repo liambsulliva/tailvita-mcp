@@ -22,3 +22,4 @@ __pycache__/
 node_modules/
 .venv*/
 .DS_Store
+vitacompanion-slim/tools/mcp-server.js

@@ -1,20 +1,27 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { inflateRawSync } from "node:zlib";
 
 const SERVER_NAME = "vitacompanion";
 const SERVER_VERSION = "0.1.0";
 const PROTOCOL_VERSION = "2025-06-18";
-const VITA_HOST = process.env.VITA_HOST ?? "10.0.0.151";
+// VITA_HOST pins one address. Without it every call picks the route: the Vita on this
+// machine's local network first, the tailnet only when it isn't there.
+const FORCED_HOST = process.env.VITA_HOST ?? "";
+const LAN_HOST = process.env.VITA_LAN_HOST ?? "10.0.0.151";
+const TAILNET_HOST = process.env.VITA_TAILNET_HOST ?? "100.96.148.83";
 const FTP_PORT = Number(process.env.VITA_FTP_PORT ?? "1337");
 const COMMAND_PORT = Number(process.env.VITA_COMMAND_PORT ?? "1338");
 const DEFAULT_SRC_VITA = process.env.VITA_SRC_VITA ?? "";
-// vita_loop.py lives in the srcVita checkout, so this server still needs a Python to run it.
+// vita_loop.py (srcVita) and vita_find.py (a copy of dotagents' bin/vita-find) belong to
+// other repos and stay in Python, so this server runs them with this interpreter.
 const PYTHON = process.env.VITA_LOOP_PYTHON ?? "python3";
+const FINDER = join(dirname(fileURLToPath(import.meta.url)), "vita_find.py");
 const VITASDK = process.env.VITASDK ?? "/usr/local/vitasdk";
 const INSTALL_STAGE = "ux0:/data/vitacompanion_mcp/install";
 const REPLY_SECONDS = 3;
@@ -24,6 +31,9 @@ const BUILD_SECONDS = 900;
 const OUTPUT_TAIL = 12000;
 const LIST_LIMIT = 500;
 const FTP_TIMEOUT_MS = 60_000;
+const ROUTE_SECONDS = 30;
+const SWEEP_AGAIN_SECONDS = 600;
+const NO_CARD = ["vita_status", "vita_build", "vita_show_image"];
 
 type Arguments = Record<string, unknown>;
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -32,18 +42,76 @@ function expandUser(path: string): string {
   return path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1)) : path;
 }
 
-function deviceCommand(text: string, replySeconds = REPLY_SECONDS): Promise<string> {
+interface Found {
+  host: string | null;
+  network: string | null;
+  swept: string[];
+}
+
+function finder(args: string[]): Promise<string> {
+  return new Promise((done, fail) => {
+    const env = { ...process.env, VITA_CMD_PORT: String(COMMAND_PORT) };
+    execFile(PYTHON, ["-I", ...args], { env, timeout: 300_000 }, (error, stdout, stderr) => {
+      if (error) fail(new Error(`vita_find.py failed: ${stderr.trim() || error.message}`));
+      else done(stdout.trim());
+    });
+  });
+}
+
+/** Why the card is off limits over the network (USB mode), or "". */
+function usb(): Promise<string> {
+  const load =
+    "import importlib.util, sys; s = importlib.util.spec_from_file_location('vita_find', sys.argv[1]); " +
+    "m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.usb())";
+  return finder(["-c", load, FINDER]);
+}
+
+/** Where the Vita is, as [name, host], kept for ROUTE_SECONDS. A network searched without
+ * finding it is searched again after SWEEP_AGAIN_SECONDS, or by vita_status. */
+class Route {
+  private readonly known = [LAN_HOST];
+  private readonly swept = new Map<string, number>();
+  private picked: [string, string] | null = null;
+  private until = 0;
+
+  async pick(fresh = false): Promise<[string, string]> {
+    if (FORCED_HOST) return ["forced", FORCED_HOST];
+    const now = performance.now() / 1000;
+    if (this.picked && now < this.until && !fresh) return this.picked;
+    const skip = fresh ? [] : [...this.swept].filter(([, at]) => now - at < SWEEP_AGAIN_SECONDS).map(([net]) => net);
+    const found = JSON.parse(await finder([FINDER, JSON.stringify({ candidates: this.known, skip_sweep: skip })])) as Found;
+    for (const net of found.swept) this.swept.set(net, performance.now() / 1000);
+    if (found.host) {
+      if (found.network) this.swept.delete(found.network);
+      if (!this.known.includes(found.host)) this.known.unshift(found.host);
+      this.picked = ["lan", found.host];
+    } else {
+      this.picked = ["tailnet", TAILNET_HOST];
+    }
+    this.until = performance.now() / 1000 + ROUTE_SECONDS;
+    return this.picked;
+  }
+}
+
+const ROUTE = new Route();
+
+async function vitaHost(): Promise<string> {
+  return (await ROUTE.pick())[1];
+}
+
+async function deviceCommand(text: string, replySeconds = REPLY_SECONDS): Promise<string> {
+  const host = await vitaHost();
   return new Promise((done, fail) => {
     const chunks: Buffer[] = [];
     const finish = () => {
       socket.destroy();
       done(Buffer.concat(chunks).toString("latin1").trim());
     };
-    const socket = createConnection({ host: VITA_HOST, port: COMMAND_PORT });
+    const socket = createConnection({ host, port: COMMAND_PORT });
     socket.setTimeout(10_000);
     socket.once("timeout", () => {
       socket.destroy();
-      fail(new Error(`timed out connecting to ${VITA_HOST}:${COMMAND_PORT}`));
+      fail(new Error(`timed out connecting to ${host}:${COMMAND_PORT}`));
     });
     socket.once("error", fail);
     socket.once("connect", () => {
@@ -79,8 +147,11 @@ class Ftp {
   private waiting: ((line: string) => void) | null = null;
   private failure: Error | null = null;
 
-  private constructor(socket: Socket) {
+  private readonly host: string;
+
+  private constructor(socket: Socket, host: string) {
     this.socket = socket;
+    this.host = host;
     socket.setEncoding("latin1");
     socket.on("data", (text: string) => {
       this.buffered += text;
@@ -104,9 +175,10 @@ class Ftp {
   }
 
   static async open(): Promise<Ftp> {
-    const socket = await connect(VITA_HOST, FTP_PORT);
+    const host = await vitaHost();
+    const socket = await connect(host, FTP_PORT);
     socket.setTimeout(FTP_TIMEOUT_MS);
-    const ftp = new Ftp(socket);
+    const ftp = new Ftp(socket, host);
     await ftp.reply();
     await ftp.send("USER anonymous", [2, 3]);
     if (ftp.lastCode === 331) await ftp.send("PASS anonymous", [2]);
@@ -160,7 +232,7 @@ class Ftp {
     const pasv = await this.send("PASV");
     const numbers = /(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)/.exec(pasv);
     if (!numbers) throw new Error("unreadable PASV reply: " + pasv);
-    const data = await connect(this.socket.remoteAddress ?? VITA_HOST, Number(numbers[5]) * 256 + Number(numbers[6]));
+    const data = await connect(this.socket.remoteAddress ?? this.host, Number(numbers[5]) * 256 + Number(numbers[6]));
     data.setTimeout(FTP_TIMEOUT_MS, () => data.destroy(new Error("FTP data connection timed out")));
     try {
       await this.send(command, [1]);
@@ -364,11 +436,15 @@ function srcVitaOf(args: Arguments): string {
   return folder;
 }
 
-function run(command: string[], folder: string, seconds: number, environment: Record<string, string> = {}): Promise<string> {
+async function run(command: string[], folder: string, seconds: number, environment: Record<string, string> = {}): Promise<string> {
+  return runProcess(command, folder, seconds, { VITA_HOST: await vitaHost(), ...environment });
+}
+
+function runProcess(command: string[], folder: string, seconds: number, environment: Record<string, string>): Promise<string> {
   return new Promise((done, fail) => {
     const child = spawn(command[0], command.slice(1), {
       cwd: folder,
-      env: { ...process.env, VITA_HOST, ...environment },
+      env: { ...process.env, ...environment },
       stdio: ["ignore", "pipe", "pipe"],
     });
     const out: Buffer[] = [];
@@ -408,7 +484,8 @@ function build(args: Arguments): Promise<string> {
 }
 
 async function status(): Promise<string> {
-  const lines = [`host ${VITA_HOST} ftp ${FTP_PORT} command ${COMMAND_PORT}`];
+  const [name, host] = await ROUTE.pick(true);
+  const lines = [`route ${name} host ${host} ftp ${FTP_PORT} command ${COMMAND_PORT}`];
   try {
     lines.push("companion: " + ((await deviceCommand("version")) || "no reply"));
   } catch (error) {
@@ -420,6 +497,8 @@ async function status(): Promise<string> {
   } catch (error) {
     lines.push("ftp unreachable: " + describe(error));
   }
+  const why = await usb();
+  if (why) lines.push("usb: " + why);
   return lines.join("\n");
 }
 
@@ -428,7 +507,7 @@ async function imageOf(args: Arguments): Promise<Content> {
   try {
     const png = join(work, "shot.png");
     const width = Math.trunc(Number(args.width ?? 960));
-    const outcome = await run(["magick", expandUser(String(args.path)), "-resize", `${width}>`, png], work, 60);
+    const outcome = await run(["magick", expandUser(String(args.path)), "-resize", `${width}>`, png], work, 60, {});
     if (!outcome.startsWith("exit 0\n")) throw new Error("magick failed: " + outcome);
     return { type: "image", data: readFileSync(png).toString("base64"), mimeType: "image/png" };
   } finally {
@@ -543,6 +622,10 @@ async function callTool(params: Arguments) {
   if (!tool) return { content: [{ type: "text", text: `unknown tool: ${String(params.name)}` }], isError: true };
   let outcome: string | Content;
   try {
+    if (tool.name.startsWith("vita_") && !NO_CARD.includes(tool.name)) {
+      const why = await usb();
+      if (why) throw new Error(why + ". The network stays closed until `vita usb end` has run");
+    }
     outcome = await tool.handler((params.arguments ?? {}) as Arguments);
   } catch (error) {
     return { content: [{ type: "text", text: describe(error) }], isError: true };
