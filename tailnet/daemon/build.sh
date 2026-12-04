@@ -6,7 +6,7 @@
 #   eboot2.bin  the service: tailnet-listener built with `--features daemon`,
 #               in a SELF that carries a memory budget.
 #
-# The two-program layout and the SFO pair (sfo_make.py) are what a Vita
+# The two-program layout and the SFO pair (vpk-tool sfo) are what a Vita
 # background-app package needs; see THIRD_PARTY.md for where they come from.
 #
 # Run on the NAS:  nice -n 15 ./build.sh
@@ -49,19 +49,15 @@ echo "==> service: cargo vita build (features: daemon)"
 VELF="$TAILNET/target/daemon/armv7-sony-vita-newlibeabihf/release/tailnet-listener.velf"
 vita-make-fself -c -m "$MEMSIZE_KB" -at "$ATTRIBUTE" "$VELF" "$OUT/eboot2.bin"
 
+echo "==> host packaging tool (vpk-tool)"
+cargo build --release -q --manifest-path "$HERE/vpk-tool/Cargo.toml"
+VPK_TOOL="$HERE/vpk-tool/target/release/vpk-tool"
+
 echo "==> check the budget landed in the SELF"
-python3 - "$OUT/eboot2.bin" "$ATTRIBUTE" "$MEMSIZE_KB" <<'PY'
-import struct, sys
-path, attr, memsize = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-data = open(path, "rb").read()
-at = data.find(struct.pack("<4I", 1, attr, 0, memsize))
-if at < 0:
-    sys.exit(f"{path}: control info 6 lacks ATTRIBUTE={attr} MEMSIZE={memsize} KiB")
-print(f"    ATTRIBUTE={attr} MEMSIZE={memsize} KiB at {at:#x}")
-PY
+"$VPK_TOOL" check-budget "$OUT/eboot2.bin" "$ATTRIBUTE" "$MEMSIZE_KB"
 
 echo "==> param.sfo / param2.sfo"
-python3 "$HERE/sfo_make.py" --out "$OUT" \
+"$VPK_TOOL" sfo --out "$OUT" \
   --launcher-id "$LAUNCHER_ID" --launcher-title "$LAUNCHER_TITLE" \
   --service-id "$SERVICE_ID" --service-title "$SERVICE_TITLE" \
   --tail "$CONTENT_TAIL"

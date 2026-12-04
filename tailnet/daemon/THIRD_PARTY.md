@@ -1,7 +1,7 @@
 # Where parts of this folder come from
 
-- `sfo_make.py` writes the SFO pair with the key layout of a working
-  background-app package. The layout was worked out by tailscale-vita (MIT,
+- `vpk-tool sfo` (`vpk-tool/src/main.rs`) writes the SFO pair with the key
+  layout of a working background-app package. The layout was worked out by tailscale-vita (MIT,
   github.com/koalabuttz/tailscale-vita, revision `88a992c`,
   `spikes/06-bgapp/`), which took it from GrapheneCt's BGFTP (MIT). No file
   from either project is included, and BGFTP is not needed on the Vita.

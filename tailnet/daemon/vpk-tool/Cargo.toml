@@ -1,0 +1,9 @@
+[package]
+name = "vpk-tool"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Host-side packaging steps of the Tailnet Daemon: the SFO pair and the memory-budget check."
+
+[dependencies]
