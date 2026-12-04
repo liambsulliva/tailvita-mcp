@@ -3,12 +3,11 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=18"
+    "node": ">=22.18"
   },
   "scripts": {
-    "build": "tsc",
-    "start": "node mcp-server.js",
-    "typecheck": "tsc --noEmit"
+    "start": "node mcp-server.ts",
+    "typecheck": "tsc"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

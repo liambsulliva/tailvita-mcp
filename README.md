@@ -69,7 +69,7 @@ To recover from a bootloop: boot without plugins, open VitaShell, and copy the b
   - *Subnet route from a machine on the Vita's network:* needs no Vita change, but needs a second machine there and a route approval.
 
 ## Conventions
-- Each component keeps its own build tool at its root: CMake for `vitacompanion/`, Cargo for Rust crates, and npm for TypeScript (`vitacompanion-slim/tools/`, whose `npm run build` emits the JS the Mac's Node 18 runs). Paul's tests stay in Python (`python3 -m unittest discover -s tests`); the rest run with `node --test`.
+- Each component keeps its own build tool at its root: CMake for `vitacompanion/`, Cargo for Rust crates, and npm for TypeScript, which Node 24 runs directly. Paul's tests stay in Python (`python3 -m unittest discover -s tests`); the rest run with `node --test`.
 - Each component keeps its own build tool at its root: CMake for `vitacompanion/`, Cargo for Rust crates, and `uv` for Python servers.
 - Builds run on the Mac with `~/.dotagents/bin/mac-run`; the NAS takes only short builds when the Mac is unavailable. The Mac's VitaSDK has `libk` installed (needed by 1.10's user module).
 - Each subtree keeps its upstream license and notices.
