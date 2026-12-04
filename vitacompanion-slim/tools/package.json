@@ -2,9 +2,12 @@
   "name": "vitacompanion-mcp",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.18" },
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
-    "start": "node mcp-server.ts",
+    "build": "tsc",
+    "start": "node mcp-server.js",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
