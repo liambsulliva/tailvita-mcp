@@ -10,7 +10,7 @@
  * Known addresses come first. If none answers, every address of a network is tried once,
  * for networks of at most 1024 addresses.
  *
- *   node vita-find.js ['{"candidates": ["10.0.0.151"], "skip_sweep": ["192.168.4.0/22"], "hold": true}']
+ *   node vita-find.ts ['{"candidates": ["10.0.0.151"], "skip_sweep": ["192.168.4.0/22"], "hold": true}']
  *
  * Prints one JSON line: host and version (null when not found), network (the one it was
  * found on), networks (tried), swept (searched address by address) and usb. With "hold" it
