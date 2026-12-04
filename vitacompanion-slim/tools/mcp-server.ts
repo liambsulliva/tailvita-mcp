@@ -1,11 +1,11 @@
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
 import { inflateRawSync } from "node:zlib";
+import { find, usb } from "./vita-find.ts";
 
 const SERVER_NAME = "vitacompanion";
 const SERVER_VERSION = "0.1.0";
@@ -18,10 +18,8 @@ const TAILNET_HOST = process.env.VITA_TAILNET_HOST ?? "100.96.148.83";
 const FTP_PORT = Number(process.env.VITA_FTP_PORT ?? "1337");
 const COMMAND_PORT = Number(process.env.VITA_COMMAND_PORT ?? "1338");
 const DEFAULT_SRC_VITA = process.env.VITA_SRC_VITA ?? "";
-// vita_loop.py (srcVita) and vita_find.py (a copy of dotagents' bin/vita-find) belong to
-// other repos and stay in Python, so this server runs them with this interpreter.
+// vita_loop.py belongs to the srcVita checkout and stays in Python.
 const PYTHON = process.env.VITA_LOOP_PYTHON ?? "python3";
-const FINDER = join(dirname(fileURLToPath(import.meta.url)), "vita_find.py");
 const VITASDK = process.env.VITASDK ?? "/usr/local/vitasdk";
 const INSTALL_STAGE = "ux0:/data/vitacompanion_mcp/install";
 const REPLY_SECONDS = 3;
@@ -42,30 +40,6 @@ function expandUser(path: string): string {
   return path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1)) : path;
 }
 
-interface Found {
-  host: string | null;
-  network: string | null;
-  swept: string[];
-}
-
-function finder(args: string[]): Promise<string> {
-  return new Promise((done, fail) => {
-    const env = { ...process.env, VITA_CMD_PORT: String(COMMAND_PORT) };
-    execFile(PYTHON, ["-I", ...args], { env, timeout: 300_000 }, (error, stdout, stderr) => {
-      if (error) fail(new Error(`vita_find.py failed: ${stderr.trim() || error.message}`));
-      else done(stdout.trim());
-    });
-  });
-}
-
-/** Why the card is off limits over the network (USB mode), or "". */
-function usb(): Promise<string> {
-  const load =
-    "import importlib.util, sys; s = importlib.util.spec_from_file_location('vita_find', sys.argv[1]); " +
-    "m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.usb())";
-  return finder(["-c", load, FINDER]);
-}
-
 /** Where the Vita is, as [name, host], kept for ROUTE_SECONDS. A network searched without
  * finding it is searched again after SWEEP_AGAIN_SECONDS, or by vita_status. */
 class Route {
@@ -79,7 +53,7 @@ class Route {
     const now = performance.now() / 1000;
     if (this.picked && now < this.until && !fresh) return this.picked;
     const skip = fresh ? [] : [...this.swept].filter(([, at]) => now - at < SWEEP_AGAIN_SECONDS).map(([net]) => net);
-    const found = JSON.parse(await finder([FINDER, JSON.stringify({ candidates: this.known, skip_sweep: skip })])) as Found;
+    const found = await find(this.known, skip, COMMAND_PORT);
     for (const net of found.swept) this.swept.set(net, performance.now() / 1000);
     if (found.host) {
       if (found.network) this.swept.delete(found.network);
@@ -497,7 +471,7 @@ async function status(): Promise<string> {
   } catch (error) {
     lines.push("ftp unreachable: " + describe(error));
   }
-  const why = await usb();
+  const why = usb();
   if (why) lines.push("usb: " + why);
   return lines.join("\n");
 }
@@ -623,7 +597,7 @@ async function callTool(params: Arguments) {
   let outcome: string | Content;
   try {
     if (tool.name.startsWith("vita_") && !NO_CARD.includes(tool.name)) {
-      const why = await usb();
+      const why = usb();
       if (why) throw new Error(why + ". The network stays closed until `vita usb end` has run");
     }
     outcome = await tool.handler((params.arguments ?? {}) as Arguments);
