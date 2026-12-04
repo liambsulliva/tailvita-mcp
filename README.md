@@ -23,7 +23,7 @@ agent on liams-nas ── dotagents bin/vita ──┬── LAN 10.0.0.151 ─�
 | `vitacompanion/` | Companion plugins: FTP server, command port, kernel and user modules. Forked from [devnoname120/vitacompanion](https://github.com/devnoname120/vitacompanion), with history kept under this path. | `main` holds 1.10 plus the slim memory knobs. **The Vita runs 1.08** (commit `a997d7d`); 1.09 and later have never run on it. |
 | `tailnet/` | Tailnet listener `TVIT00011`. See [tailnet/README.md](tailnet/README.md). | Working from the Mac and the NAS. |
 | `tailnet/vendor/ts-control/` | ts-control from tailscale-vita `88a992c`, patched so packet-filter source ranges like `100.64.0.0-100.115.91.255` (Tailscale's default ACL) parse. Without it every tailnet packet is dropped. See its `PATCHES.md`. | Vendored. |
-| `vitacompanion-slim/` | Paul's memory-reduced companion and its MCP server, imported from the Mac. | Reference; its memory knobs are ported to `vitacompanion/`. |
+| `vitacompanion-slim/` | Paul's memory-reduced companion, imported from the Mac. `tools/` holds the `vitacompanion` MCP server in TypeScript: status, commands, FTP, VPK install, srcVita builds and `vita_loop` actions. It finds the Vita on the local network first and falls back to the tailnet. | The companion is reference; its memory knobs are ported to `vitacompanion/`. The Mac's MCP entry still runs the earlier Python server. |
 | `ps-vita-mcp/` | devloop and resident MCP servers. | Not imported yet (still on the Mac). |
 
 ### The device
@@ -53,6 +53,7 @@ To recover from a bootloop: boot without plugins, open VitaShell, and copy the b
 | --- | --- | --- |
 | `main` | Everything above. | |
 | `companion-screenshot` | Kernel screenshot command on 1.10 (kernel ABI 4). | **Do not deploy**: this pair bootlooped the Vita. Kept for reference. |
+| `bg-plugin` | The listener packaged as a background service (`tailnet/daemon/`) with a run-time SceShell hook, a watchdog and a screenshot port, plus the Rust `vpk-tool` that writes its SFO pair. | In progress. |
 | `companion-screenshot-1.08` | The same command ported onto 1.08 (`a997d7d`). 43 host tests pass and the kernel module builds. | Not deployed. The user module needs `taipool`; the kernel side carries the same new code as the bootlooping build. |
 
 ## Roadmap
@@ -61,15 +62,15 @@ To recover from a bootloop: boot without plugins, open VitaShell, and copy the b
 - **Listener burst connections.** Each port accepts at most 2 new connections at once, so a burst of parallel connections to 1338 sees refusals. Raising 1338 to 4 costs about 64 KiB.
 - **Tailnet throughput.** About 25 KB/s against 500 KB/s on the LAN; the limit looks like the Vita's userspace network stack, not the forwarding code.
 - **Import `ps-vita-mcp/`** from the Mac.
-- **Tailnet while another app is open (parked).** The listener only works in the foreground, so over the tailnet there are no screenshots, input or log pulls while a game runs. On the home LAN this doesn't matter. A phase 0 study (2026-11-20) found no cheap fix, and the decision is to stay on the existing listener until this actually blocks work:
+- **Tailnet while another app is open (in progress on `bg-plugin`).** The listener only works in the foreground, so over the tailnet there are no screenshots, input or log pulls while a game runs. On the home LAN this doesn't matter. A phase 0 study (2026-11-20) compared these options, and `bg-plugin` builds the background service:
   - *Listener as a SceShell plugin:* upstream tailscale-vita tried this at `88a992c` (`crates/tailscale-vita-plugin`, `docs/PLUGIN-DEPLOY.md`) and closed it after six attempts. Loading the runtime into SceShell at boot froze 4 of 5 boots; loading it after boot ran out of memory (`0x80024302`). Our listener image is about 3.0 MB in memory, larger than upstream's 2.3 MB.
   - *Background app (upstream's M21):* survives the home screen and normal games, but is killed when an enlarged-memory game launches. Ghost Trick sets `ATTRIBUTE2=12`.
   - *Subnet route from a machine on the Vita's network:* needs no Vita change, but needs a second machine there and a route approval.
   - Missing data if this is reopened: the listener's real heap peak (it uses newlib's default 128 MiB block and logs only system free memory) and SceShell's free memory with a game running.
 
 ## Conventions
+
 - Each component keeps its own build tool at its root: CMake for `vitacompanion/`, Cargo for Rust crates, and npm for TypeScript, which Node 24 runs directly. Paul's tests stay in Python (`python3 -m unittest discover -s tests`); the rest run with `node --test`.
-- Each component keeps its own build tool at its root: CMake for `vitacompanion/`, Cargo for Rust crates, and `uv` for Python servers.
 - Builds run on the Mac with `~/.dotagents/bin/mac-run`; the NAS takes only short builds when the Mac is unavailable. The Mac's VitaSDK has `libk` installed (needed by 1.10's user module).
 - Each subtree keeps its upstream license and notices.
 - Secrets never go in the repo: auth keys, device tokens and `*.priv` files are ignored by `.gitignore`. Never read or print `ux0:/data/tailscale-vita/config.toml`; it holds the Tailscale auth key.
