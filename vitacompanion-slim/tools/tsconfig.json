@@ -7,7 +7,13 @@
     "noImplicitAny": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
-    "types": ["node"]
+    "types": [
+      "node"
+    ],
+    "rewriteRelativeImportExtensions": true
   },
-  "files": ["mcp-server.ts"]
+  "files": [
+    "mcp-server.ts",
+    "vita-find.ts"
+  ]
 }
