@@ -14,7 +14,7 @@ agent on liams-nas ── dotagents bin/vita ──┬── LAN 10.0.0.151 ─�
 
 - **VitaCompanion** is a taiHEN plugin pair loaded at boot from `ur0:tai/` (`vitacompanion_kernel.skprx` under `*KERNEL`, `vitacompanion.suprx` under `*main`). It serves FTP on port 1337 and a line-based command port on 1338 (`launch`, `quit`, `press`/`release`/`wait` synthetic input, `promote`, `screen`, `nosleep`, `reboot`, `version`).
 - **The tailnet listener** (`tailnet/`, title ID `TVIT00011`) joins the tailnet as host `vita` and forwards tailnet ports 1337 and 1338 to the companion on loopback. It works only while it is the foreground app, and it shares its node identity with the tailscale-vita demo (`TVIT00010`), so only one of them runs at a time.
-- **The agent side** lives in [dotagents](https://github.com/liambsulliva/dotagents): `bin/vita` (status, commands, FTP, install, launch, screenshot, logs), `bin/vita-loop`, and the `vita-install`, `vita-launch`, `vita-ss` and `vita-log` skills. `bin/vita` tries the LAN first and falls back to the tailnet.
+- **The agent side** lives in [dotagents](https://github.com/liambsulliva/dotagents): `bin/vita` (status, commands, FTP, install, launch, screenshot, logs), `bin/vita-loop`, and the `vita-install`, `vita-launch`, `vita-ss` and `vita-log` skills. `bin/vita` tries the Vita's local network first, through the Mac and then straight from the NAS, and falls back to the tailnet.
 
 ## Current state
 
@@ -24,12 +24,13 @@ agent on liams-nas ── dotagents bin/vita ──┬── LAN 10.0.0.151 ─�
 | `tailnet/` | Tailnet listener `TVIT00011`. See [tailnet/README.md](tailnet/README.md). | Working from the Mac and the NAS. |
 | `tailnet/vendor/ts-control/` | ts-control from tailscale-vita `88a992c`, patched so packet-filter source ranges like `100.64.0.0-100.115.91.255` (Tailscale's default ACL) parse. Without it every tailnet packet is dropped. See its `PATCHES.md`. | Vendored. |
 | `vitacompanion-slim/` | Paul's memory-reduced companion, imported from the Mac. `tools/` holds the `vitacompanion` MCP server in TypeScript: status, commands, FTP, VPK install, srcVita builds and `vita_loop` actions. It finds the Vita on the local network first and falls back to the tailnet. | The companion is reference; its memory knobs are ported to `vitacompanion/`. The Mac runs a copy of `tools/` as its `vitacompanion` MCP server. |
+| `recorder/` | Records an app's screen and sound to the memory card as H.264, and converts the recording to MP4. See [recorder/README.md](recorder/README.md). | Passed a 10-minute test on the Vita with no loss, in its own test app. Not yet run inside a game. |
 | `ps-vita-mcp/` | devloop and resident MCP servers. | Not imported yet (still on the Mac). |
 
 ### The device
 
 - Companion **1.08**, built from `a997d7d`. Rebuilding that commit on the Mac gives a kernel module byte-identical to the one on the Vita. Its user module also needs VitaSDK's `taipool` library (`vdpm taipool`), which isn't on the Mac yet.
-- The Vita reaches the tailnet through the listener only. Over the tailnet, ping takes 25–400 ms and FTP downloads run at about 25 KB/s; the LAN gives about 500 KB/s.
+- The Vita reaches the tailnet through the listener only. Over the tailnet, ping takes 25–400 ms and FTP downloads run at about 25 KB/s; the LAN gives about 500 KB/s from the NAS, and about 2 MB/s through the Mac (measured on 2026-12-19).
 - A backup of the running 1.08 pair is in `ux0:data/tmp/companion-1.08/`.
 
 ### Screenshots
@@ -81,7 +82,20 @@ ffmpeg -f concat -i frames.txt -t "$(awk '$1 == "duration" { total += $2 } END {
 
 Upload `clip.mp4` and ask Astra for timestamps. Add each timestamp in milliseconds to the first frame's `received` time to get the approximate wall time. If the game logs seconds since launch, align the two clocks at a visible event first. Each frame was captured between `requested` and `received`. The clip rounds times to 0.1 seconds and holds the last picture for one second.
 
-The clip is 10 frames a second only because it repeats each picture until the next one arrives. Reading it at more than 2 frames a second shows Astra little or nothing new, and anything that happens between two pictures is missing. The clip has no sound.
+The clip is 10 frames a second only because it repeats each picture until the next one arrives. Reading it at more than 2 frames a second shows Astra little or nothing new, and anything that happens between two pictures is missing. The clip has no sound. Use the recorder when you need every picture, or sound.
+
+### Recording with sound
+
+`recorder/` records an app at full speed, with its sound, into the Vita's memory card. The app has to ship and load `recorder_app.suprx`, so it works in your own debug builds and not in commercial games. It doesn't need the Tailnet Daemon.
+
+```sh
+node recorder/record.mts start --name run-1
+node recorder/record.mts stop
+node recorder/record.mts pull run-1 ~/recordings
+node recorder/record.mts convert ~/recordings/run-1   # writes run-1.mp4 and a loss report
+```
+
+[recorder/README.md](recorder/README.md) has the options, the picture sizes that keep up, and how to add it to an app.
 
 ### Following files while a game writes them
 
