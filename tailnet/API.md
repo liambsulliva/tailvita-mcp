@@ -162,3 +162,238 @@ the app.
 The API is on the Vita's loopback, so a host can't reach it. The host tests
 (`cargo test` in `tailnet/`) drive it over a host loopback socket. On the
 Vita, test it from an app such as VitDirStat.
+
+# Proposed for API version 2 (not built yet)
+
+Nothing in this section exists. It is the proposal for Tailnet MCP 1.0.0, the
+first release VitDirStat installs, and it waits for Liam's approval. The
+sections above describe what runs today, and all of it stays as it is except
+where this section says otherwise. The on-device tests are in
+[TESTS.md](TESTS.md), and the screens are in [`../mockup`](../mockup).
+
+## Versions
+
+The app version is `1.0.0`. The API version is a whole number that goes up
+when a client has to change. Today's API is 1 and this one is 2. A `404` from
+`GET /state` means API 1.
+
+Each GitHub release carries two files:
+
+- `tailnet-mcp.vpk`
+- `tailnet-mcp.json`, with made-up values here:
+
+```json
+{"version":"1.0.0","api":2,"file":"tailnet-mcp.vpk","size":2163708,"sha256":"<64 hex characters>"}
+```
+
+`https://github.com/liambsulliva/tailvita-mcp/releases/latest/download/tailnet-mcp.json`
+always gives the newest published release, because GitHub leaves drafts and
+pre-releases out of `latest`. Take `file` from the same release, not from
+`latest` a second time, in case a release lands in between.
+
+The VPK holds `release.json` with the same `version` and `api`, so a client
+reads the installed version from `ux0:app/TVIT00013/release.json` without
+starting anything. If TVIT00013 is installed without that file, it is a build
+from before 1.0.0.
+
+## Read everything: `GET /state`
+
+Poll it once a second while a screen shows it.
+
+```json
+{
+  "version": "1.0.0",
+  "api": 2,
+  "tailnet": {
+    "state": "up",
+    "ip": "100.64.0.7",
+    "name": "vita.example.ts.net",
+    "login_url": null,
+    "expired": false,
+    "error": null
+  },
+  "companion": {"running": true, "version": "1.08", "shared": true, "ports": "open"},
+  "setup": {"step": "none", "url": null, "files": "ok", "config": "ok"},
+  "users": ["companion"]
+}
+```
+
+| Field | Value |
+| --- | --- |
+| `tailnet.state` | `signed_out`, `signing_in`, `connecting`, `up`, `offline` or `error`. `offline` means Wi-Fi or Tailscale doesn't answer, and the service keeps trying. `error` is final and has a reason in `error`. |
+| `tailnet.login_url` | The link to show as a QR code, only in `signing_in`. It is `null` for the first seconds, until Tailscale sends it. |
+| `tailnet.expired` | `true` with `signed_out` when Tailscale ended the sign-in, which it does after 180 days by default. |
+| `companion.running` | Whether VitaCompanion answered `version` on `127.0.0.1:1338` within 2 s. The service checks every 5 s while setup is open or sharing is on, and otherwise when `/state` is read and the last check is over 5 s old. |
+| `companion.shared` | The switch, as saved on the card. |
+| `companion.ports` | `open`, `closed`, or `waiting` when sharing is on but the tailnet is not up. `failed` when a port didn't open. |
+| `setup.step` | `none`, `guide`, `restarting` or `done`. See [VitaCompanion setup](#vitacompanion-setup). |
+| `setup.url` | The setup page's address while the Vita serves it, or `null`. |
+| `setup.files`, `setup.config` | `ok`, `missing` or `unknown`. `files` is `ok` when both files are in `ur0:tai`. `config` is `ok` when the taiHEN config loads each under its own heading. |
+| `users` | What keeps the service running: `companion`, `setup`, and `ftp:<title id>` or `app:<title id>`. |
+
+`GET /node` stays for VitDirStat 1.0.0. Its `tailnet` is `"up"` exactly when
+`tailnet.state` is `up`.
+
+## Sign in and out
+
+| Request | Answer |
+| --- | --- |
+| `POST /login` | `202`, and `state` becomes `signing_in`. Asking again during a sign-in keeps the same link. `200` if the Vita is signed in already. |
+| `DELETE /login` | `200`. Drops the link and goes back to `signed_out`. Send it when the user leaves the QR screen. |
+| `POST /logout` | `200` once Tailscale has ended the sign-in. It turns sharing off and removes every forward. `409` if the tailnet isn't up, because Tailscale has to hear about it, and then nothing changes. |
+
+Rules:
+
+- The service never asks Tailscale for a link by itself. A new Vita stays
+  `signed_out` until `POST /login`.
+- The link is never in the log, in a file or on the setup page. Upstream
+  writes it to the log today.
+- Without `ux0:/data/tailscale-vita/config.toml` the service uses built-in
+  settings and writes no file there. The keys still go in
+  `ux0:/data/tailscale-vita`, so the demo and Tailnet MCP stay one device.
+- An older config may hold an auth key. The service uses it as before, but
+  `POST /logout` leaves a `signed-out` marker, and while that exists the
+  service ignores the key. Without the marker the key would sign the Vita in
+  again at the next start. `POST /login` removes it once the sign-in succeeds.
+- If Tailscale refuses the key, the state becomes `signed_out`, not a retry
+  loop.
+
+## VitaCompanion sharing
+
+```
+PUT /companion
+{"shared":true}
+```
+
+`200` with the new `companion` object. It opens or closes ports 1337 and 1338
+on the tailnet together, and the choice is saved before the answer, so it
+survives a restart of the service and of the Vita. After a Vita restart the
+ports open once an app has started the service.
+
+- Turning it on gives `409` while VitaCompanion isn't running.
+- Turning it off closes open connections at once.
+- The client shows the confirmation. The API doesn't ask twice.
+- The choice is one file, `ux0:data/tailnet-listener/sharing`, with `on` or
+  `off`. If it is missing, sharing is on only when an existing `config.toml`
+  already forwards both ports. A new `config.toml` has no `[[forward]]`, sets
+  `capture_port = 0`, and comes with a `no-capture` file.
+- `[[forward]]` entries for other ports keep working and count as `companion`
+  in `users`.
+
+## VitaCompanion setup
+
+The service serves the setup page, so it works the same from both apps.
+
+| Request | Answer |
+| --- | --- |
+| `POST /setup` | `200` with the `setup` object, including `url`. Starts the page. The step becomes `guide`, or `done` if VitaCompanion runs already. Safe to repeat. `409` without Wi-Fi. |
+| `POST /setup/restart` | `200` once `restarting` is on the card. The app then restarts the Vita itself. `409` with `{"missing":["files"]}` or `["config"]` when a check says `missing`. `unknown` doesn't block it. |
+| `DELETE /setup` | `200`. Clears the step. The page stays up for 10 more minutes if sharing is on, and otherwise stops at once. |
+
+The progress is one word in `ux0:data/tailnet-listener/setup`. Only the
+service writes it. A client may check at launch whether the file exists, and
+starts the service only if it does.
+
+| Step at launch | VitaCompanion | What the app shows |
+| --- | --- | --- |
+| `guide` | not running | The setup QR code again. The user went to VitaShell to copy the files. |
+| `restarting` | not running after 10 s of checks | "VitaCompanion isn't running", with the failed check as the reason, and "Open setup". |
+| any | running | The service sets `done`, and the app asks whether to share. |
+| `done` | sharing is on | Nothing. The service clears the file. |
+
+After "Share", send `PUT /companion`, show the code for "Connect a computer",
+and send `DELETE /setup` when it closes. After "Cancel", send `DELETE /setup`.
+
+The service reads `ur0:tai` and the taiHEN config for the two checks and never
+writes there. taiHEN reads `ux0:tai/config.txt` before `ur0:tai/config.txt`,
+so the check does too.
+
+### The page
+
+- It runs for the whole setup, not only while its code is on screen, because
+  opening VitaShell closes VitDirStat. It also stops after an hour without a
+  request.
+- It uses port 8080, or the next free port up to 8089. Always use `url`.
+- It is one HTML file with its styles and script inside, so an open tab keeps
+  every instruction when the Vita is off. The tab asks the Vita for its state
+  every 3 s and picks up again by itself. If the Vita came back with another
+  address, the user scans the code again.
+- It answers `GET /` and `GET /state.json` on the Wi-Fi address only, not on
+  the tailnet, and refuses any `Host` other than its own address. Nothing
+  sent to it changes anything.
+- `state.json` has the Wi-Fi address, the tailnet name, the two checks,
+  whether VitaCompanion runs and whether it is shared. It never has the token,
+  a key, the sign-in link or the account name.
+
+## Who keeps the service running
+
+The service runs while `users` has an entry, and ends 60 s after the last one
+is gone. It removes `keepalive` first, so the watchdog leaves it off.
+
+| User | Starts | Ends |
+| --- | --- | --- |
+| `companion` | sharing turned on | sharing turned off |
+| `setup` | `POST /setup` | the page stops |
+| `ftp:<title id>` | `POST /forward` with `"app":"<title id>"` | `DELETE /forward`, or the app is no longer running |
+| `app:<title id>` | `POST /app` with `{"app":"<title id>"}` | `DELETE /app?app=<title id>`, or the app is no longer running |
+
+The service checks every 5 s whether each named app still runs. This also
+frees a forward whose app was closed from the home screen. A forward without
+`app`, as VitDirStat 1.0.0 sends it, lasts as it does today. An app that is
+only suspended still counts as running.
+
+Tailnet MCP sends `POST /app` while its screen is open.
+
+`POST /stop` ends the service at once, whoever uses it, and answers with the
+`users` it cut off. The sharing choice stays saved. Only these may send it:
+
+- Tailnet MCP's Stop row, after its question.
+- VitDirStat before USB mode, an update or a removal. After USB mode or an
+  update it starts the service again if `companion.shared` was `true`.
+
+Ending an FTP session is `DELETE /forward` and never `POST /stop`.
+
+## Start the service without opening Tailnet MCP
+
+All files are in `ux0:data/tailnet-listener/`. These names and their order are
+part of the API version. Tailnet MCP follows the same steps.
+
+1. Call `GET /state`. If it answers, the service runs already.
+2. Read the size of `open-attempts`. At 3 bytes or more, delete it, stop here
+   and show "Tailnet MCP didn't start". Otherwise append one byte. This is the
+   guard against a start that restarts the Vita.
+3. Delete `stop`, `start-now` and `shell-ready`.
+4. Copy `ux0:app/TVIT00013/tailnet_shell.suprx` to
+   `ux0:data/tailnet-listener/tailnet_shell.suprx`, and load the copy into
+   SceShell with `taiLoadStartModuleForPid`. A second load in one boot refuses
+   itself and is harmless.
+5. Read `shell-ready`. It holds the module's version, `2`. If the file is
+   empty, an older module is still loaded, so ask the user to restart the
+   Vita. If it is missing, the start failed.
+6. Create `keepalive`, then `start-now`.
+7. Wait up to 30 s for a new token file and a `200` from `GET /state`.
+8. Send `POST /app`, `POST /setup` or `POST /forward` within 60 s.
+
+Stay open until step 7 is done. On 2026-11-24 the Vita rebooted three times
+when the service came up while the app that started it was closing.
+
+The service deletes `open-attempts` after a minute, and also when it ends on
+purpose, so short visits don't count as failures.
+
+## Changes this needs in the daemon
+
+- **Upstream crate.** `run_supervised` hands over its snapshot only after the
+  sign-in. It has to do so before, and also accept the sign-in and cancel
+  signals then. That means a fourth patched crate in `vendor/`, `tailscale-vita`
+  itself, or a change upstream.
+- **Watchdog.** Today it waits for TVIT00013 to close before it starts the
+  service. Version 2 starts it while the screen is open.
+- **Kernel helper.** The launcher loads it only when its own open loaded the
+  SceShell module. If VitDirStat loaded that module first, an existing install
+  has no screenshots until the next boot. The launcher should go by
+  `capture2-ready` instead, which the module clears once per boot.
+- **Launcher.** It gets a screen, and it has a 4 MiB budget today, which lets it
+  open beside a game. The screen has to fit that, or the budget has to grow.
+- **MCP server.** The default addresses in
+  `vitacompanion-slim/tools/mcp-server.ts` go, and without
+  `VITA_TAILNET_HOST` it uses the local network only.

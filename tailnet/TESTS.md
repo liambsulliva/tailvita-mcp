@@ -1,0 +1,101 @@
+# On-device tests for Tailnet MCP 1.0.0
+
+None of these has run. They cover the proposal in [API.md](API.md) and all run
+on a real Vita, against the exact VPK that the release will carry. A skipped
+test counts as a failure.
+
+Tests marked **OK** install, delete, restart the Vita or sign it out, and Liam
+approves each of those runs. Copy `ux0:data/tailnet-listener` aside before the
+first run. Never read or copy `ux0:/data/tailscale-vita`, which holds the keys.
+
+## First, because the design depends on them
+
+1. **OK.** The service starts while the Tailnet MCP screen stays open, 20
+   times, and the Vita never restarts.
+2. **OK.** The service starts from another app by the steps in API.md, with
+   Tailnet MCP never opened in that boot. Repeat after a Vita restart.
+3. With sharing on, close Tailnet MCP, with PS and from its LiveArea card. The
+   service still answers 10 minutes later. An earlier note suspects that
+   closing the card ends it.
+4. The screen opens on the home screen and beside Ghost Trick, and the
+   launcher's log shows the memory left.
+5. The service can read `ur0:tai` and the taiHEN config. If it can't, both
+   checks say `unknown`.
+6. The service can tell within 10 s that a named app has closed.
+
+## Sign-in
+
+7. **OK.** With no Tailscale config or keys, the app opens to "Signed out" and
+   no link is created until Sign in is pressed.
+8. **OK.** A phone scans the code and approves it, and the screen shows the
+   address within 30 s.
+9. Cancel the code and sign in again. The new link works.
+10. The log, the card and the setup page never contain the link.
+11. **OK.** Sign out removes the Vita's access, turns sharing off, and the Vita
+    stays signed out after a restart, also with an old auth key in the config.
+12. **OK.** Expire the key in the Tailscale console. The screen shows "Sign-in
+    expired", and a new sign-in works.
+13. Turn Wi-Fi off during a sign-in, then on. The sign-in continues or gives a
+    new link.
+14. Tailscale lists one device through all of these, also after opening the
+    tailscale-vita demo.
+
+## VitaCompanion sharing
+
+15. On a new install, ports 1337, 1338 and 1339 are closed on the tailnet.
+16. Turning sharing on opens 1337 and 1338, and an FTP listing and `version`
+    work from a computer on the tailnet.
+17. Turning it off during a download ends that download, and both ports refuse
+    new connections within a second.
+18. **OK.** The choice survives a restart of the service and of the Vita, both
+    on and off.
+19. Sharing can't be turned on while VitaCompanion isn't running.
+
+## Setup and restart
+
+20. The page opens on a phone and on a computer from the QR code, and `url` is
+    right when port 8080 is taken.
+21. The page stays up while VitaShell is open, and while VitDirStat is closed.
+22. The checks for the files and the config turn to done as each is fixed, with
+    the config in `ur0:tai` and in `ux0:tai`.
+23. "Restart Vita" refuses while a check says `missing`.
+24. **OK.** After the restart the open tab reconnects, the app asks about
+    sharing, and the MCP settings on the page work as pasted.
+25. **OK.** With the two lines taken out of the config, the app says
+    VitaCompanion isn't running and reopens the setup.
+26. **OK.** The undo steps work as written: hold L while starting, restore the
+    backup, restart. Test h-encore too if a Vita without Enso is at hand.
+27. The page refuses a wrong `Host` and can't be opened on the tailnet, and its
+    answers have no token, key, link or account name.
+
+## Running and stopping
+
+28. With nothing using it, the service ends 60 s after the app closes and the
+    watchdog leaves it off.
+29. With sharing on, ending a VitDirStat FTP session leaves the service up.
+30. With a VitDirStat FTP session open, closing Tailnet MCP leaves it up.
+31. Close VitDirStat from the home screen during FTP. Its forward is gone
+    within 10 s.
+32. Stop ends the service, and it stays off until an app starts it.
+33. With sharing on, start Ghost Trick. The service is back within 30 s.
+34. Open and close Tailnet MCP 10 times within a minute each. The start guard
+    doesn't trip.
+
+## Endurance
+
+35. The service runs for an hour with sharing on and a check every minute.
+36. It reconnects after sleep, and after a change of Wi-Fi network.
+37. Twenty 5 MB uploads and downloads through port 1337, with a second FTP
+    client connected, cause no restart, and every file matches by hash.
+
+## Install, update and remove
+
+38. **OK.** A new install has no kernel helper loaded.
+39. **OK.** An update over the current Tailnet Daemon keeps the sign-in, the
+    open ports and the screenshots, and asks for a restart when the old module
+    is still loaded.
+40. **OK.** Removing the app leaves the sign-in, and installing again needs no
+    new one.
+41. On firmware other than 3.60, 3.65, 3.67 and 3.68 the app says so and loads
+    nothing. This needs a second Vita, or a build that pretends.
+42. `tailnet-mcp.json` matches the VPK's size, SHA-256 and `release.json`.
