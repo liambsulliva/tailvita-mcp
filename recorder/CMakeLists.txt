@@ -48,5 +48,6 @@ set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")
 vita_create_vpk(recorder-test.vpk TVIT00015 eboot.bin
   VERSION 01.00
   NAME "Recorder Test"
-  FILE ${CMAKE_CURRENT_BINARY_DIR}/recorder_app.suprx recorder_app.suprx)
+  FILE ${CMAKE_CURRENT_BINARY_DIR}/recorder_app.suprx recorder_app.suprx
+  FILE ${CMAKE_CURRENT_SOURCE_DIR}/assets/icon0.png sce_sys/icon0.png)
 add_dependencies(recorder-test.vpk-vpk recorder_app.suprx-self)
