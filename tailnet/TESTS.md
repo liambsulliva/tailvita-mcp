@@ -98,4 +98,12 @@ first run. Never read or copy `ux0:/data/tailscale-vita`, which holds the keys.
     new one.
 41. On firmware other than 3.60, 3.65, 3.67 and 3.68 the app says so and loads
     nothing. This needs a second Vita, or a build that pretends.
-42. `tailnet-mcp.json` matches the VPK's size, SHA-256 and `release.json`.
+42. `tailnet-mcp-api2.json` matches the VPK's size, SHA-256 and `release.json`.
+43. **OK.** An API 2 client picks the right release from a test repo whose
+    releases are, in order of publishing, `v1.9.0` (API 2), `v2.0.0` (API 3),
+    `v1.10.0` (API 2), `v1.11.0` (API 2, pre-release) and `v1.12.0` (API 2,
+    draft). It installs `v1.10.0`, and both downloads come from that tag, also
+    when `v1.10.1` is published between the two. Repeat with enough API 3
+    releases that the API 2 ones are on page 2 of the list. With an API 3 build
+    installed, it offers no downgrade. The client's repo address has to be
+    changeable in a test build.

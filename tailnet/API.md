@@ -177,19 +177,46 @@ The app version is `1.0.0`. The API version is a whole number that goes up
 when a client has to change. Today's API is 1 and this one is 2. A `404` from
 `GET /state` means API 1.
 
-Each GitHub release carries two files:
+Each GitHub release has a tag, `v` and the version, and carries two files:
 
 - `tailnet-mcp.vpk`
-- `tailnet-mcp.json`, with made-up values here:
+- `tailnet-mcp-api2.json`, with the release's own API version in its name.
+  Made-up values:
 
 ```json
 {"version":"1.0.0","api":2,"file":"tailnet-mcp.vpk","size":2163708,"sha256":"<64 hex characters>"}
 ```
 
-`https://github.com/liambsulliva/tailvita-mcp/releases/latest/download/tailnet-mcp.json`
-always gives the newest published release, because GitHub leaves drafts and
-pre-releases out of `latest`. Take `file` from the same release, not from
-`latest` a second time, in case a release lands in between.
+### Find the newest release a client can use
+
+A client that knows only API 2 must keep finding API 2 releases after an API 3
+release is out. `releases/latest` can't do that, because it gives one release
+whatever its API version. The file name can, because GitHub's release list
+shows it without a download for each release.
+
+1. Get `https://api.github.com/repos/liambsulliva/tailvita-mcp/releases?per_page=30&page=1`
+   with a `User-Agent`, which GitHub requires. Read further pages until one is
+   an empty list.
+2. Skip entries where `draft` or `prerelease` is `true`, and entries whose
+   `assets` lack `tailnet-mcp-api2.json` or `tailnet-mcp.vpk`.
+3. Take the entry with the highest version in `tag_name`, compared as numbers,
+   so `v1.10.0` is above `v1.9.0`. Don't go by list order or date, because a
+   fix for API 2 can come out after the first API 3 release.
+4. Keep that `tag_name`, and get both files from it:
+   `https://github.com/liambsulliva/tailvita-mcp/releases/download/<tag_name>/tailnet-mcp-api2.json`,
+   then the same address with the JSON's `file`. A release that lands in between
+   changes nothing.
+5. Before installing, check that `version` is the tag without its `v`, that
+   `api` is 2, and that the size and SHA-256 match.
+
+If step 2 leaves nothing, there is no release for this client. GitHub allows 60
+of these list requests an hour for each internet address without a login, so
+treat a `403` or `429` like GitHub not answering. A failed check at launch shows
+nothing.
+
+A client never replaces a newer API with an older one. If the installed
+`release.json` has a higher `api` than the client knows, the client needs the
+update, not Tailnet MCP.
 
 The VPK holds `release.json` with the same `version` and `api`, so a client
 reads the installed version from `ux0:app/TVIT00013/release.json` without
