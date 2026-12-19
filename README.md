@@ -73,12 +73,13 @@ const lines = require("fs").readFileSync("frames.jsonl", "utf8").split("\n");
 const rows = lines.filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
 rows.forEach(({ frame, received }, i) => {
   const next = rows[i + 1]?.received ?? received + 1000;
-  console.log(`file frames/${frame}.jpg\nduration ${(next - received) / 1000}`);
-});' > frames.txt
-ffmpeg -f concat -i frames.txt -vf fps=10 -c:v libx264 -pix_fmt yuv420p clip.mp4
+  process.stdout.write(`file frames/${frame}.jpg\nduration ${(next - received) / 1000}\n`);
+});
+process.stdout.write(`file frames/${rows.at(-1).frame}.jpg\n`);' > frames.txt
+ffmpeg -f concat -i frames.txt -t "$(awk '$1 == "duration" { total += $2 } END { print total }' frames.txt)" -vf fps=10 -c:v libx264 -pix_fmt yuv420p clip.mp4
 ```
 
-Upload `clip.mp4` and ask Astra for timestamps. Second 0 of the clip is the first frame's `received` time, so add a clip timestamp, in milliseconds, to it to find the matching moment in a game log. Clip times are rounded to 0.1 s, and each picture was taken up to one request earlier, between `requested` and `received`.
+Upload `clip.mp4` and ask Astra for timestamps. Add each timestamp in milliseconds to the first frame's `received` time to get the approximate wall time. If the game logs seconds since launch, align the two clocks at a visible event first. Each frame was captured between `requested` and `received`. The clip rounds times to 0.1 seconds and holds the last picture for one second.
 
 The clip is 10 frames a second only because it repeats each picture until the next one arrives. Reading it at more than 2 frames a second shows Astra little or nothing new, and anything that happens between two pictures is missing. The clip has no sound.
 
