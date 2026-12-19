@@ -207,20 +207,24 @@ static int on_volume(tai_hook_ref_t original, int port, int channels, int *volum
 static int on_flip(tai_hook_ref_t original, const SceDisplayFrameBuf *shown, int sync)
 {
     uint16_t refresh = sceDisplayGetVcount();
-    int result = TAI_CONTINUE(int, original, shown, sync);
 
-    if (!recording || result < 0 || !shown || !shown->base)
-        return result;
+    if (!recording || !shown || !shown->base)
+        return TAI_CONTINUE(int, original, shown, sync);
     counters.flips++;
     if (flip_head - flip_tail >= FLIPS) {
         counters.lost_flips++;
-        return result;
+        return TAI_CONTINUE(int, original, shown, sync);
     }
     // an immediate change shows in this refresh already
-    flips[flip_head % FLIPS] = (struct flip){ *shown, sync == SCE_DISPLAY_SETBUF_NEXTFRAME ? refresh : refresh - 1 };
+    int early = sync != SCE_DISPLAY_SETBUF_NEXTFRAME;
+    struct flip *flip = &flips[flip_head % FLIPS];
+    *flip = (struct flip){ *shown, refresh - early };
     __sync_synchronize();
+    // queued before the call, so a refresh that starts during the call finds the picture
     flip_head++;
-    return result;
+    __sync_synchronize();
+    flip->refresh = sceDisplayGetVcount() - early;
+    return TAI_CONTINUE(int, original, shown, sync);
 }
 
 static tai_hook_ref_t output_refs[HOOKS], volume_refs[HOOKS], flip_refs[HOOKS];

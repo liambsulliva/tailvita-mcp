@@ -73,12 +73,17 @@ export const checkPattern = async (folder: string, log = "") => {
       return `${name}: ${errors.length} beeps, after their submit returned by ${spread(errors)}`;
     });
 
-    const isClean = !jumps.length && !report.problems.length && numbers.length > 0;
+    const missing = numbers.reduce((sum, number, index) => sum + (index ? Math.max(0, number - numbers[index - 1] - 1) : 0), 0);
+    const replaced = Number(report.counters.replaced ?? 0); // handed over and replaced within one refresh, so never on screen
+    const isInOrder = numbers.every((number, index) => !index || number > numbers[index - 1]);
+    const isWhole = isInOrder && missing === replaced;
+    const isClean = isWhole && !report.problems.length && numbers.length > 0;
     return {
       isClean,
       lines: [
         `${numbers.length} pictures, numbered ${numbers[0]} to ${numbers.at(-1)}`,
-        jumps.length ? `LOSS: the numbers jump ${jumps.length} times: ${jumps.slice(0, 10).join(", ")}` : "Every number is there, once and in order.",
+        ...(isWhole ? [] : [`LOSS: ${missing} numbers missing, ${jumps.length} jumps: ${jumps.slice(0, 10).join(", ")}`]),
+        ...(isWhole ? [missing ? `Every number is there in order, except ${missing} that never reached the screen.` : "Every number is there, once and in order."] : []),
         ...report.problems.map((problem) => `LOSS: ${problem}`),
         `Pictures the test app itself showed late: ${eventsOf("late").size}`,
         `Flash in the MP4 against the app's log: ${spread(flashErrors)}`,

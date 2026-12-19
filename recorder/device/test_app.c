@@ -153,18 +153,34 @@ static void draw_test_pattern(int seconds, int refreshes)
     draw(buffers, scene, 0);
     sceDisplayWaitVblankStart();
     uint16_t last_refresh = sceDisplayGetVcount();
+    uint64_t refresh_start = sceKernelGetProcessTimeWide();
     for (int number = 0; sceKernelGetProcessTimeWide() < end; number++) {
         uint32_t *pixels = buffers + number % BUFFERS * WIDTH * HEIGHT;
         SceDisplayFrameBuf shown = { sizeof shown, pixels, WIDTH, SCE_DISPLAY_PIXELFORMAT_A8B8G8R8, WIDTH, HEIGHT };
-        // a game hands over its next picture at any moment, often right after a refresh starts
-        sceKernelDelayThread(rand() % 4 * 500);
-        sceDisplaySetFrameBuf(&shown, SCE_DISPLAY_SETBUF_NEXTFRAME);
-        draw(buffers + (number + 1) % BUFFERS * WIDTH * HEIGHT, scene, number + 1);
-        sceDisplayWaitVblankStart();
+        uint32_t *next = buffers + (number + 1) % BUFFERS * WIDTH * HEIGHT;
+        // a game hands over its next picture at any moment, and just after or just before a refresh is the hardest to record
+        uint16_t handed_over;
+        if (number % TEST_FLASH_PICTURES == 0 || rand() % 2) {
+            sceKernelDelayThread(rand() % 4 * 500);
+            handed_over = sceDisplayGetVcount();
+            sceDisplaySetFrameBuf(&shown, SCE_DISPLAY_SETBUF_NEXTFRAME);
+            draw(next, scene, number + 1);
+        } else {
+            draw(next, scene, number + 1);
+            uint64_t handover = refresh_start + 16500 + rand() % 300;
+            while (sceKernelGetProcessTimeWide() < handover)
+                ;
+            handed_over = sceDisplayGetVcount();
+            sceDisplaySetFrameBuf(&shown, SCE_DISPLAY_SETBUF_NEXTFRAME);
+        }
+        // a refresh that started during the call counts, so the next picture follows at once, as in vitaGL
+        while (sceDisplayGetVcount() == handed_over)
+            sceDisplayWaitVblankStart();
         uint64_t now = sceKernelGetProcessTimeWide();
         for (int waited = 1; waited < refreshes; waited++)
             sceDisplayWaitVblankStart();
         uint16_t refresh = sceDisplayGetVcount();
+        refresh_start = sceKernelGetProcessTimeWide();
         if ((uint16_t)(refresh - last_refresh) != refreshes)
             note("late", number, now);
         last_refresh = refresh;

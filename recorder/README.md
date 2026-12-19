@@ -42,7 +42,7 @@ The app must be able to write to `ux0:data`.
 - **Pictures.** The module hooks the app's calls to `sceDisplaySetFrameBuf`, so it knows every picture the app hands over. At the refresh where a picture reaches the screen, the Vita's hardware scales and converts it, and the hardware encoder codes it. While the app keeps showing the same picture, a repeat is taken twice a second.
 - **Sound.** The module hooks the app's calls to `sceAudioOutOutput` and codes each buffer as 4-bit IMA ADPCM, one track for each port.
 - **Clock.** Pictures and sound both carry the app's process time.
-- **Losses.** Every record has a number, every picture has a number and the refresh it was shown at, and the device counts the app's calls (`flips`), missed refreshes, late encodes, refused writes and pauses. `convert` and `check` compare all of them.
+- **Losses.** Every record has a number, every picture has a number and the refresh it was shown at, and the device counts the app's calls (`flips`), missed refreshes, late encodes, refused writes and pauses. `convert` and `check` compare all of them. `replaced` is not a loss: the app handed over two pictures within one refresh, so the first never reached the screen.
 
 `device/pack.h` describes the file format.
 
