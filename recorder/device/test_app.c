@@ -131,7 +131,7 @@ static void draw(uint32_t *pixels, const uint32_t *scene, int number)
          number % TEST_FLASH_PICTURES < TEST_FLASH_LENGTH ? 0xFFFFFFFF : 0xFF000000);
 }
 
-static void draw_test_pattern(int seconds)
+static void draw_test_pattern(int seconds, int refreshes)
 {
     uint32_t *buffers;
     const struct beeper *arguments[2] = { &beepers[0], &beepers[1] };
@@ -158,8 +158,10 @@ static void draw_test_pattern(int seconds)
         sceDisplaySetFrameBuf(&shown, SCE_DISPLAY_SETBUF_NEXTFRAME);
         sceDisplayWaitVblankStart();
         uint64_t now = sceKernelGetProcessTimeWide();
+        for (int waited = 1; waited < refreshes; waited++)
+            sceDisplayWaitVblankStart();
         uint16_t refresh = sceDisplayGetVcount();
-        if ((uint16_t)(refresh - last_refresh) != 1)
+        if ((uint16_t)(refresh - last_refresh) != refreshes)
             note("late", number, now);
         last_refresh = refresh;
         if (number % TEST_FLASH_PICTURES == 0) {
@@ -177,7 +179,7 @@ int main(void)
 
     sceKernelLoadStartModule("app0:recorder_app.suprx", 0, NULL, 0, NULL, NULL);
     take_text(TEST_PATH, settings, sizeof settings);
-    draw_test_pattern(read_number(settings, "seconds", 60));
+    draw_test_pattern(read_number(settings, "seconds", 60), read_number(settings, "fps", 60) == 30 ? 2 : 1);
     sceKernelExitProcess(0);
     return 0;
 }

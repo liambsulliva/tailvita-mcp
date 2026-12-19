@@ -15,8 +15,8 @@ static const struct {
     SceKernelMemBlockType type;
     uint32_t step;
 } memory_kinds[] = {
-    { "phycont", SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW, MEGABYTE },
     { "cdram", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 0x40000 },
+    { "phycont", SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW, MEGABYTE },
     { "main", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, MEGABYTE },
 };
 

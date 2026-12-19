@@ -1,5 +1,5 @@
 // declarations for the hardware H.264 encoder, which VitaSDK has stubs but no header for.
-// VegPlayer and the psp2 reimplementation give the same layouts, see THIRD_PARTY.md.
+// VegPlayer and the psp2 reimplementation give the same layouts, see README.md
 #ifndef RECORDER_AVCENC_H
 #define RECORDER_AVCENC_H
 

@@ -570,8 +570,8 @@ static const char *wait_for_stop(void)
 static void record(void)
 {
     char name[64];
-    int width = read_number(request, "width", 640);
-    int height = read_number(request, "height", 368);
+    int width = read_number(request, "width", 480);
+    int height = read_number(request, "height", 272);
     int rate = read_number(request, "rate", 60) == 30 ? 30 : 60;
     int bits = read_number(request, "bits", 2500000);
     void *ring_bytes = NULL;

@@ -37,7 +37,7 @@ const USAGE = `Usage: node record.mts COMMAND
   pull NAME DIR [--slow-ok]   copy a recording to DIR/NAME, keeping parts that are already there
   check DIR             read a pulled recording and report every loss
   convert DIR [FILE.mp4]      write the MP4 and a JSON report
-  test [--seconds N]    open the Recorder Test app with its numbered pictures
+  test [--seconds N] [--rate 60|30]   open the Recorder Test app with its numbered pictures
   test-check DIR [LOG]  look for missing pictures and late sound in a recording of the test pattern`;
 
 const withFtp = async <Result,>(device: Device, use: (connection: Ftp) => Promise<Result>) => {
@@ -97,10 +97,10 @@ export interface StartOptions {
   wait?: string;
 }
 
-export const buildRequest = ({ name, size = "640x368", rate = "60", bits, wait }: StartOptions, now = new Date()) => {
+export const buildRequest = ({ name, size = "480x272", rate = "60", bits, wait }: StartOptions, now = new Date()) => {
   const [, width, height] = (/^(\d+)x(\d+)$/.exec(size) ?? []).map(Number);
   if (!width || width % 16 || height % 16 || width < 64 || width > 960 || height < 64 || height > 576)
-    throw new Error("--size takes multiples of 16, from 64x64 to 960x576, such as 640x368.");
+    throw new Error("--size takes multiples of 16, from 64x64 to 960x576, such as 480x272.");
   if (!["30", "60"].includes(rate)) throw new Error("--rate takes 30 or 60.");
   for (const [option, value] of Object.entries({ bits, wait }))
     if (value !== undefined && !/^\d{1,9}$/.test(value)) throw new Error(`--${option} takes a whole number.`);
@@ -211,7 +211,7 @@ const main = async (argv: string[]) => {
     else if (command === "pull" && operands.length === 2 && operands[0] === basename(operands[0]))
       print(await pull(device, operands[0], operands[1], Boolean(values["slow-ok"]), print));
     else if (command === "test" && !operands.length) {
-      await putText(device, "test", `seconds=${Number(values.seconds ?? 60)}\n`);
+      await putText(device, "test", `seconds=${Number(values.seconds ?? 60)}\nfps=${values.rate === "30" ? 30 : 60}\n`);
       print((await device.launch(TEST_APP)).join(" "));
     } else throw new Error(USAGE);
   } finally {

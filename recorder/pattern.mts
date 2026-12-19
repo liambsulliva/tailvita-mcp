@@ -16,7 +16,7 @@ const run = (command: string, options: string[]) => execFileSync(command, option
 
 //* shrinks a strip of every picture to "cells" gray pixels
 const readStrip = (file: string, top: string, cells: number) => {
-  const filter = `crop=iw:floor(ih*${BAND}/2)*2:0:${top},scale=${cells}:1:flags=area,format=gray`;
+  const filter = `crop=iw:floor(ih*${BAND}/2)*2:0:${top},scale=${cells}:1:flags=area,format=gray,setpts=N`;
   return run("ffmpeg", ["-v", "error", "-i", file, "-map", "0:v", "-vf", filter, "-fps_mode", "passthrough", "-f", "rawvideo", "-"]);
 };
 
@@ -30,7 +30,8 @@ const findBeeps = (file: string, track: number) => {
   const bytes = run("ffmpeg", ["-v", "error", "-i", file, "-map", `0:a:${track}`, "-ac", "1", "-ar", String(SOUND_RATE), "-f", "s16le", "-"]);
   const beeps: number[] = [];
   let quietSince = -Infinity;
-  for (let at = 0; at < bytes.length / 2; at++) {
+  // a beep that began before the first picture is cut off at the start
+  for (let at = SOUND_RATE / 5; at < bytes.length / 2; at++) {
     if (Math.abs(bytes.readInt16LE(at * 2)) < 4000) continue;
     if (at - quietSince > SOUND_RATE / 2) beeps.push((at / SOUND_RATE) * 1000);
     quietSince = at;
