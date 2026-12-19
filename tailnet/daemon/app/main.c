@@ -204,6 +204,16 @@ static uint32_t *open_display(void)
     return NULL;
 }
 
+static void log_memory(void)
+{
+    SceKernelFreeMemorySizeInfo info;
+    memset(&info, 0, sizeof info);
+    info.size = sizeof info;
+    if (sceKernelGetFreeMemorySize(&info) >= 0)
+        say("launcher: free memory: user %d KB, cdram %d KB, phycont %d KB", info.size_user / 1024,
+            info.size_cdram / 1024, info.size_phycont / 1024);
+}
+
 static void open_network(void)
 {
     static char pool[64 * 1024];
@@ -241,6 +251,7 @@ int main(void)
     fb = open_display();
     if (!font_open())
         say("launcher: the system font can't be opened");
+    log_memory();
     thread = sceKernelCreateThread("worker", worker, 0x10000100, 64 * 1024, 0, 0, NULL);
     if (thread < 0 || sceKernelStartThread(thread, 0, NULL) < 0)
         say("launcher: the worker thread can't start (%08X)", (unsigned)thread);
