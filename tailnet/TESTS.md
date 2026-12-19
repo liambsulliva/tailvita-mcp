@@ -1,7 +1,6 @@
 # On-device tests for Tailnet MCP 1.0.0
 
-None of these has run. They cover the proposal in [API.md](API.md) and all run
-on a real Vita, against the exact VPK that the release will carry. A skipped
+None of these has run. They cover [API.md](API.md) and all run on a real Vita, against the exact VPK that the release will carry. A skipped
 test counts as a failure.
 
 Tests marked **OK** install, delete, restart the Vita or sign it out, and Liam
@@ -91,7 +90,7 @@ first run. Never read or copy `ux0:/data/tailscale-vita`, which holds the keys.
 ## Install, update and remove
 
 38. **OK.** A new install has no kernel helper loaded.
-39. **OK.** An update over the current Tailnet Daemon keeps the sign-in, the
+39. **OK.** An update over the current TVIT00013 keeps the sign-in, the
     open ports and the screenshots, and asks for a restart when the old module
     is still loaded.
 40. **OK.** Removing the app leaves the sign-in, and installing again needs no

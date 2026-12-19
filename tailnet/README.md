@@ -1,29 +1,34 @@
-# tailnet-listener (TVIT00011)
+# The tailnet listener
 
-A Vita app that joins the tailnet with the node identity of the
-tailscale-vita demo (TVIT00010) and forwards tailnet TCP connections to the
-companion's loopback services:
+Joins the tailnet with the node identity of the tailscale-vita demo
+(TVIT00010) and forwards tailnet TCP connections to the companion's loopback
+services:
 
 | Tailnet port | Target | Kind | Concurrent connections |
 | --- | --- | --- | --- |
 | 1337 | `127.0.0.1:1337` (FTP) | `ftp` | 2, plus 2 passive data connections |
 | 1338 | `127.0.0.1:1338` (command port) | `tcp` | 4 |
 
-It runs only while the app is open, and it has no UI. The demo and the
-listener share one node identity, so only one of them can run at a time.
+It comes as two packages. **Tailnet MCP** (TVIT00013 and TVIT00014) is the one
+to install: a background service with a small screen, described
+[below](#tailnet-mcp-daemon). The app TVIT00011 has no screen and runs only
+while it is open. The demo and both packages share one node identity, so only
+one of them can run at a time.
 
 Built on `koalabuttz/tailscale-vita` at rev `88a992c` (`run_supervised`, a
 per-incarnation accept session, and `netstack::TcpListener`), following
 `crates/tailscale-vita-demo/src/main.rs`.
 
-## Build (on the Mac)
+## Build the app TVIT00011 (on the Mac)
 
 ```sh
 ~/.dotagents/bin/mac-run --get tailnet/target/armv7-sony-vita-newlibeabihf/release/tailnet-listener.vpk \
   'export PATH="$HOME/.cargo/bin:$PATH" && export TARGET_AR=arm-vita-eabi-ar && cargo vita build vpk -p tailnet-listener --release'
 ```
 
-Host unit tests: `~/.dotagents/bin/mac-run 'export PATH="$HOME/.cargo/bin:$PATH" && cargo test --release'`.
+Host unit tests: `~/.dotagents/bin/mac-run 'export PATH="$HOME/.cargo/bin:$PATH" && cargo test --release'`,
+once more with `--features daemon`, and `daemon/test/run.sh` for Tailnet MCP's
+screen.
 
 Two build details:
 
@@ -33,8 +38,11 @@ Two build details:
 ## Config
 
 `ux0:data/tailnet-listener/config.toml` is written with defaults on first
-launch. It holds no secrets: control settings and the auth key are read
-from the demo's `ux0:/data/tailscale-vita/config.toml` and kept in memory.
+launch. It holds no secrets. Control settings, and an auth key if there is
+one, come from the demo's `ux0:/data/tailscale-vita/config.toml` and stay in
+memory. Without that file the listener uses built-in settings, and the user
+signs in with a link. Ports 1337 and 1338 open when sharing is on, which the
+file `sharing` beside the config says, and a new install starts with it off.
 The tailscale-vita FTP, Taildrop and egress-probe services are turned off
 unless `keep_tailscale_services = true`. See `TEMPLATE` in
 [`src/config.rs`](src/config.rs) for every key.
@@ -66,7 +74,8 @@ counts and free user, CDRAM and phycont memory.
 
 Apps on the Vita can read the tailnet state and the Vita's tailnet address,
 and add tailnet forwards at run time, through a token-checked HTTP API on
-`127.0.0.1:41112`. The token is in
+`127.0.0.1:41112`. The same API signs in and out, shares VitaCompanion and
+serves the setup page (`page/setup.html`). The token is in
 `ux0:data/tailscale-vita-api/token`. See [API.md](API.md). The listener
 turns off upstream tailscale-vita's LocalAPI, which answered `logout`,
 `down` and `up` from any app with no token.
@@ -81,21 +90,31 @@ turns off upstream tailscale-vita's LocalAPI, which answered `logout`,
   6 × 32 KiB in all.
 - The newlib heap size is left at the default, the same as the demo (app build).
 
-## Background service (`daemon/`, TVIT00013 and TVIT00014)
+## Tailnet MCP (`daemon/`)
 
-The same listener, packaged so it keeps running with no app open and beside
-any game. `daemon/build.sh` builds one VPK with one bubble, **Tailnet
-Daemon**:
+The same listener as a background service, which keeps running with no app
+open and beside any game, and an app with a small screen that controls it: sign
+in, share VitaCompanion, connect a computer, sign out and stop.
+
+`daemon/build.sh` builds `daemon/build/tailnet-mcp.vpk` and the JSON file that
+goes beside it in a release ([API.md](API.md#versions)):
+
+```sh
+~/.dotagents/bin/mac-run --get tailnet/daemon/build/ --get tailnet/Cargo.lock \
+  'export VITASDK=/usr/local/vitasdk RUSTUP_HOME=/Users/liambsulliva/.rustup PATH=/Users/liambsulliva/.cargo/bin:$PATH; daemon/build.sh'
+```
 
 | Part | What it is |
 | --- | --- |
-| `eboot.bin` (TVIT00013) | `launcher.c`. Opened normally it starts the service and exits; it has no screen. Opened with **L held** it stops the service. |
+| `eboot.bin` (TVIT00013) | `app/`. `ui.c` decides what the screen shows and what the buttons do, `screen.c` draws it, `start.c` starts the service, and `api.c` talks to it. |
 | `eboot2.bin` (TVIT00014) | The listener built with `--features daemon`: a 2 MiB newlib heap inside a 15 MiB SELF budget. |
-| `tailnet_shell.suprx` | `shell_module.c`, loaded into SceShell at run time by the launcher. |
-| `tailnet_capture.skprx` | `capture_kernel.c`, a kernel helper loaded at run time by the launcher. It reads the frame on screen for the screenshot port. |
+| `tailnet_shell.suprx` | `shell_module.c`, loaded into SceShell at run time by Tailnet MCP or VitDirStat. |
+| `tailnet_capture.skprx` | `capture_kernel.c`, a kernel helper that Tailnet MCP loads at run time where `no-capture` is absent. It reads the frame on screen for the screenshot port. |
 
-Nothing is written under `ur0:tai` and nothing loads at boot: after a
-reboot, open the bubble once.
+Nothing is written under `ur0:tai` and nothing loads at boot. After a
+restart of the Vita, open Tailnet MCP or VitDirStat once. The service runs
+while something uses it and ends 60 s after the last use
+([API.md](API.md#who-keeps-the-service-running)).
 
 ### Staying up beside a game
 
@@ -104,26 +123,25 @@ The Vita ends every background service when an enlarged-memory game starts
 The SceShell module does two things about that. Its launch hook (the one
 GrapheneCt's LowMemMode installs) makes the refused start pass. Its watchdog
 checks every 5 s and starts the service again once it has been gone for
-15 s, while `ux0:data/tailnet-listener/keepalive` exists; the launcher writes
-that file on a normal start and removes it on an L-held stop. Measured: the
+15 s, while `ux0:data/tailnet-listener/keepalive` exists. The app that starts
+the service writes that file, and the service removes it when it ends on
+purpose. Measured: the
 tailnet is back about 25 s after a game launch, with nobody touching the
 Vita.
 
-The launcher does not start the service itself. It leaves `start-now` and
-closes, and the watchdog starts the service about a second after the
-launcher is gone. On 2026-11-24 the Vita rebooted within 5 s of three opens
-in which the launcher started the service and then closed half a second
-later; the launcher logged every step and the service logged nothing. A
-service coming up while its launcher closes is the suspected cause (not
-confirmed), and the watchdog's own starts have not shown it. The launcher
-starts the service itself only when no watchdog is loaded, and then stays
-open until the service has run for 3 s.
+The app does not start the service itself. It leaves `start-now`, and the
+watchdog starts the service within a second. The app has to stay open until
+the service answers: on 2026-11-24 the Vita rebooted within 5 s of three opens
+in which an earlier launcher started the service and closed half a second
+later. That a service coming up while its launcher closes is the cause is
+suspected, not confirmed. The app starts the service itself only when no
+watchdog is loaded.
 
-Each open adds a byte to `open-attempts`; the service removes the file after
-a minute up. An open that finds bytes there follows opens that did not lead
-to a running service, and loads less: after one, no kernel helper (no
-screenshots until the next boot); after two, nothing in SceShell either;
-after three, nothing at all for that one open, and the count starts again.
+Each start adds a byte to `open-attempts`, and the service removes the file
+after a minute up or when it ends on purpose. A start that finds bytes there
+follows starts that did not lead to a running service, and loads less: after
+one, no kernel helper; after two, nothing in SceShell either; after three,
+nothing at all for that one start, and the count starts again.
 
 The service writes its start-up steps (`service: main entered` and so on)
 straight into `launcher.log`, each with its own open, write and close, so
@@ -132,8 +150,8 @@ through a queue and showed nothing for the three opens above.
 
 The app (TVIT00011) and the service share one node key and one log, so only
 one may run: each binds `127.0.0.1:41338` and the second one exits with
-`listener.already_running`. Close the app before starting the service. The
-launcher's and the SceShell module's steps go to
+`listener.already_running`. Close TVIT00011 before starting the service.
+Tailnet MCP's and the SceShell module's steps go to
 `ux0:data/tailnet-listener/launcher.log`.
 
 ### Screenshots (port 1339)
@@ -144,7 +162,8 @@ end the service every time. PS alone does not, and neither does a system
 screenshot with no game loaded.
 
 So the service has its own screenshot port, `capture_port` (1339), on the
-LAN and the tailnet. Connect, optionally send `jpeg <quality>` (1-100,
+LAN and the tailnet. It is off on a new install, which has `capture_port = 0`
+and a `no-capture` file. Connect, optionally send `jpeg <quality>` (1-100,
 default 80), and read `OK jpeg <width> <height>` followed by the JPEG until
 the connection closes, or `ERR <reason>`. The frame goes from the screen to
 the socket; nothing is stored on the Vita. `~/.dotagents/bin/vita screenshot`
@@ -158,13 +177,13 @@ framebuffer is on screen and copies it out of the owning process into a
 Two things learned the hard way:
 
 - A process can only call the helper if it started after the helper was
-  loaded. The launcher loads it and must not call it; it writes
+  loaded. Tailnet MCP loads it and must not call it; it writes
   `capture2-ready`, and the service offers the port only when that file
   exists.
-- The helper must be loaded exactly once per boot. The launcher loads it only
-  when its SceShell module was loaded by the same open of the bubble, which
-  happens once per boot, and that module removes a `capture2-ready` left from
-  an earlier boot. The first scheme compared boot times, which drift by
+- The helper must be loaded exactly once per boot. Tailnet MCP writes
+  `capture2-tried` before it loads the helper and never loads it while that
+  file exists, and the SceShell module removes it on its first load of a boot.
+  The first scheme compared boot times, which drift by
   however long the Vita has slept: on 2026-11-21, after a night asleep, the
   launcher tried a second load (refused with `8002D013`, and the service then
   did not start) and a third, after which the Vita shut itself down.
@@ -179,7 +198,7 @@ interface changes, bump the `2` in `tailnet_capture.yml` and in
 
 ### Install and stop
 
-`vita install tailnet/daemon/build/tailnet-daemon.vpk` works on the LAN (6 s)
+`vita install tailnet/daemon/build/tailnet-mcp.vpk` works on the LAN (6 s)
 and over the tailnet (about 7 minutes at a hotspot's 5 KB/s). The Vita
 refuses to replace the package while its service runs, and over the tailnet
 that service is the link itself, so `vita` sends `quit TVIT00014; wait
@@ -188,25 +207,27 @@ watchdog starts the new service. Reinstall after every rebuild; the system
 binds the service's SELF at install time.
 
 The SceShell module and the kernel helper are only replaced by a reboot
-followed by opening the bubble. `vita launch TVIT00013` opens it too, but
+followed by opening Tailnet MCP, which says so when an older module is still
+loaded. `vita launch TVIT00013` opens it too, but
 only from the home screen (with a game in front the launch is ignored).
 
 Files that switch things off, in `ux0:data/tailnet-listener/`:
-`no-shell-module` (the launcher leaves SceShell alone and loads no kernel
-helper), `no-capture` (the kernel helper is not loaded; it counts on the
-first open after a boot), `stop` (the service exits; the launcher removes it
-on a normal start). Files the parts leave for each other there: `keepalive`,
-`start-now`, `shell-ready`, `capture2-ready` and `open-attempts`.
+`no-shell-module` (Tailnet MCP leaves SceShell alone and loads no kernel
+helper), `no-capture` (the kernel helper is not loaded, from the next boot on)
+and `stop` (the service exits). Files the parts leave for each other there:
+`keepalive`, `start-now`, `shell-ready`, `capture2-ready`, `capture2-tried` and
+`open-attempts`.
 
 If something goes wrong: the bubble's parts live only in memory, so a
 restart of the Vita removes the SceShell module and the kernel helper, and
-nothing starts again until the bubble is opened. To keep it from starting,
-do not open the bubble, or delete the bubble.
+nothing starts again until Tailnet MCP or VitDirStat starts it.
 
-### Measured on the Vita (2026-11-20)
+### Measured on the Vita
 
-- On LiveArea with no app open, the tailnet answers 12-20 s after the bubble
-  is opened.
+On 2026-11-20, with the build before 1.0.0. The tests for 1.0.0 are in
+[TESTS.md](TESTS.md).
+
+- On LiveArea with no app open, the tailnet answers 12-20 s after the start.
 - With Ghost Trick in front, over the tailnet: `status`, a command, a file
   pull and a screenshot all work, and the service stays up. A screenshot is
   88-128 KB and takes 0.5 s on the LAN and 1.3-3 s over the tailnet.

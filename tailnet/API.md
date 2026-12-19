@@ -3,8 +3,9 @@
 The tailnet listener answers HTTP on `127.0.0.1:41112`, on the Vita only. An
 app on the Vita uses it to learn whether the tailnet is up and the Vita's
 address on it, and to put one of its own TCP ports on the tailnet, for
-example VitDirStat's FTP server on 2121. Both builds serve it: the Tailnet
-Daemon (TVIT00013, service TVIT00014) and the foreground app (TVIT00011).
+example VitDirStat's FTP server on 2121. Both builds serve it: Tailnet MCP
+(TVIT00013, service TVIT00014) and the foreground app (TVIT00011). This is API
+version 2, and VitDirStat 1.0.0, which knows version 1, keeps working with it.
 The code is in [`src/api.rs`](src/api.rs) and [`src/forwards.rs`](src/forwards.rs).
 
 ## The token
@@ -152,30 +153,14 @@ Upstream tailscale-vita's LocalAPI used the same port with no token. Any app
 on the Vita could `POST /localapi/v0/logout` (expire the node key shared with
 the tailscale-vita demo), `/down` or `/up`, and read `/status` and
 `/netmap`. Nothing in this repo, dotagents or VitDirStat called it, so the
-listener turns it off (`localapi_port = None`, in `src/config.rs`). There is
-no logout or down request in this API. To take the Vita off the tailnet,
-stop the listener: hold L while opening the Tailnet Daemon bubble, or close
-the app.
-
-## Testing
-
-The API is on the Vita's loopback, so a host can't reach it. The host tests
-(`cargo test` in `tailnet/`) drive it over a host loopback socket. On the
-Vita, test it from an app such as VitDirStat.
-
-# Proposed for API version 2 (not built yet)
-
-Nothing in this section exists. It is the proposal for Tailnet MCP 1.0.0, the
-first release VitDirStat installs, and it waits for Liam's approval. The
-sections above describe what runs today, and all of it stays as it is except
-where this section says otherwise. The on-device tests are in
-[TESTS.md](TESTS.md), and the screens are in [`../mockup`](../mockup).
+listener turns it off (`localapi_port = None`, in `src/config.rs`). To take the
+Vita off the tailnet, use the requests under [Sign in and
+out](#sign-in-and-out).
 
 ## Versions
 
 The app version is `1.0.0`. The API version is a whole number that goes up
-when a client has to change. Today's API is 1 and this one is 2. A `404` from
-`GET /state` means API 1.
+when a client has to change. A `404` from `GET /state` means API 1.
 
 Each GitHub release has a tag, `v` and the version, and carries two files:
 
@@ -267,14 +252,15 @@ Poll it once a second while a screen shows it.
 | --- | --- |
 | `POST /login` | `202`, and `state` becomes `signing_in`. Asking again during a sign-in keeps the same link. `200` if the Vita is signed in already. |
 | `DELETE /login` | `200`. Drops the link and goes back to `signed_out`. Send it when the user leaves the QR screen. |
-| `POST /logout` | `200` once Tailscale has ended the sign-in. It turns sharing off and removes every forward. `409` if the tailnet isn't up, because Tailscale has to hear about it, and then nothing changes. |
+| `POST /logout` | `200` once Tailscale has ended the sign-in. It turns sharing off and removes every forward. `409` if the tailnet isn't up, because Tailscale has to hear about it, and then nothing changes. `502` if Tailscale doesn't confirm it. The Vita may then still be signed in, so read `GET /state`. |
+
+Each answers with `{"state":"<tailnet.state>"}`.
 
 Rules:
 
 - The service never asks Tailscale for a link by itself. A new Vita stays
   `signed_out` until `POST /login`.
-- The link is never in the log, in a file or on the setup page. Upstream
-  writes it to the log today.
+- The link is never in the log, in a file or on the setup page.
 - Without `ux0:/data/tailscale-vita/config.toml` the service uses built-in
   settings and writes no file there. The keys still go in
   `ux0:/data/tailscale-vita`, so the demo and Tailnet MCP stay one device.
@@ -366,10 +352,12 @@ is gone. It removes `keepalive` first, so the watchdog leaves it off.
 
 The service checks every 5 s whether each named app still runs. This also
 frees a forward whose app was closed from the home screen. A forward without
-`app`, as VitDirStat 1.0.0 sends it, lasts as it does today. An app that is
+`app`, as VitDirStat 1.0.0 sends it, shows as `ftp` in `users` and lasts until
+`DELETE /forward`. An app that is
 only suspended still counts as running.
 
-Tailnet MCP sends `POST /app` while its screen is open.
+`/app` answers with the new `users`. Tailnet MCP sends `POST /app` while its
+screen is open.
 
 `POST /stop` ends the service at once, whoever uses it, and answers with the
 `users` it cut off. The sharing choice stays saved. Only these may send it:
@@ -395,8 +383,10 @@ part of the API version. Tailnet MCP follows the same steps.
    SceShell with `taiLoadStartModuleForPid`. A second load in one boot refuses
    itself and is harmless.
 5. Read `shell-ready`. It holds the module's version, `2`. If the file is
-   empty, an older module is still loaded, so ask the user to restart the
-   Vita. If it is missing, the start failed.
+   empty, an older module is still loaded, so delete `open-attempts` and ask
+   the user to restart the Vita. If it says `unsupported`, the module knows no
+   hook for this firmware, so delete `open-attempts` and say so. If the file
+   is missing, the start failed.
 6. Create `keepalive`, then `start-now`.
 7. Wait up to 30 s for a new token file and a `200` from `GET /state`.
 8. Send `POST /app`, `POST /setup` or `POST /forward` within 60 s.
@@ -407,20 +397,14 @@ when the service came up while the app that started it was closing.
 The service deletes `open-attempts` after a minute, and also when it ends on
 purpose, so short visits don't count as failures.
 
-## Changes this needs in the daemon
+The module also deletes `capture2-tried` and `capture2-ready` on its first
+load of a boot. Tailnet MCP creates the first before it loads the kernel helper
+for screenshots, so the helper loads at most once per boot whichever app loaded
+the module. VitDirStat never touches either file or the helper.
 
-- **Upstream crate.** `run_supervised` hands over its snapshot only after the
-  sign-in. It has to do so before, and also accept the sign-in and cancel
-  signals then. That means a fourth patched crate in `vendor/`, `tailscale-vita`
-  itself, or a change upstream.
-- **Watchdog.** Today it waits for TVIT00013 to close before it starts the
-  service. Version 2 starts it while the screen is open.
-- **Kernel helper.** The launcher loads it only when its own open loaded the
-  SceShell module. If VitDirStat loaded that module first, an existing install
-  has no screenshots until the next boot. The launcher should go by
-  `capture2-ready` instead, which the module clears once per boot.
-- **Launcher.** It gets a screen, and it has a 4 MiB budget today, which lets it
-  open beside a game. The screen has to fit that, or the budget has to grow.
-- **MCP server.** The default addresses in
-  `vitacompanion-slim/tools/mcp-server.ts` go, and without
-  `VITA_TAILNET_HOST` it uses the local network only.
+## Testing
+
+The API is on the Vita's loopback, so a host can't reach it. The host tests
+(`cargo test` in `tailnet/`) drive it over a host loopback socket. On the
+Vita, test it from an app such as VitDirStat. The on-device tests are in
+[TESTS.md](TESTS.md).
