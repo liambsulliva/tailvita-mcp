@@ -1,0 +1,37 @@
+@import 'tailwindcss';
+
+:root {
+	--bg: #0f0f0f;
+	--fg: #ffffff;
+	--fg-muted: #b5b5b5;
+	--border: #333333;
+	--card: #151515;
+	--control-hover: #2a2a2a;
+	color-scheme: dark;
+}
+
+@theme inline {
+	--font-sans: 'Zen Kaku Gothic New', system-ui, sans-serif;
+	--color-bg: var(--bg);
+	--color-fg: var(--fg);
+	--color-muted: var(--fg-muted);
+	--color-line: var(--border);
+	--color-card: var(--card);
+	--color-hover: var(--control-hover);
+	--text-display: 40px;
+	--text-title: 28px;
+	--text-heading: 22px;
+	--text-body: 18px;
+	--text-meta: 15px;
+	--text-small: 13px;
+}
+
+html,
+body {
+	margin: 0;
+	background: var(--bg);
+	color: var(--fg);
+	font-family: var(--font-sans);
+	-webkit-font-smoothing: antialiased;
+	-webkit-tap-highlight-color: transparent;
+}

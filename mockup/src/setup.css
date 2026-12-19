@@ -1,0 +1,19 @@
+@import './app.css';
+
+@media (prefers-color-scheme: light) {
+	:root {
+		--bg: #ffffff;
+		--fg: #000000;
+		--fg-muted: #3a3a3a;
+		--border: #cccccc;
+		--card: #f0f0f0;
+		--control-hover: #d0d0d0;
+		color-scheme: light;
+	}
+}
+
+/* the Vita serves this page in one file, so it can't carry a web font */
+html,
+body {
+	font-family: system-ui, sans-serif;
+}
