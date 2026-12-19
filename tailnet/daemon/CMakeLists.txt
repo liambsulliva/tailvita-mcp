@@ -17,6 +17,8 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 add_executable(launcher app/main.c app/ui.c app/json.c app/screen.c app/font_pvf.c app/api.c app/start.c
   vendor/qrcodegen.c)
 target_compile_options(launcher PRIVATE -Wall -Wextra -O2 -std=gnu11)
+# Room for vita-elf-create's data, as in ../build.rs.
+target_link_options(launcher PRIVATE -Wl,--defsym,__sce_headroom=0x1000)
 target_link_libraries(launcher
   taihen_stub
   SceBgAppUtil_stub

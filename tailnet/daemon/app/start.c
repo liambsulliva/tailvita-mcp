@@ -27,7 +27,11 @@
 
 #define DIR_PATH "ux0:data/tailnet-listener"
 #define LOG_PATH DIR_PATH "/launcher.log"
+/* test/starter builds this file as another app, which takes the module from
+ * Tailnet MCP's folder and leaves the kernel helper alone. */
+#ifndef MOD_SRC
 #define MOD_SRC  "app0:tailnet_shell.suprx"
+#endif
 #define MOD_DST  DIR_PATH "/tailnet_shell.suprx"
 /* Leave SceShell alone when this file exists. */
 #define NO_HOOK  DIR_PATH "/no-shell-module"
@@ -169,6 +173,7 @@ static Shell load_shell_module(SceUID shell, int careful)
     return read_shell_ready();
 }
 
+#ifndef WITHOUT_CAPTURE
 /* Loads the kernel helper, once per boot.
  *
  * A kernel module must not be loaded twice. On 2026-11-21 a second load was
@@ -221,6 +226,8 @@ static void load_capture_module(SceUID shell, int careful)
         sceIoClose(fd);
     }
 }
+
+#endif
 
 /* How many starts in a row were not followed by a running service; adds this one. */
 static int count_open(void)
@@ -319,8 +326,10 @@ StartResult service_start(void)
                                : "launcher: firmware not supported");
         return shell == SHELL_OLD ? START_NEEDS_RESTART : START_UNSUPPORTED;
     }
+#ifndef WITHOUT_CAPTURE
     if (shell == SHELL_OK)
         load_capture_module(pid, unconfirmed >= 1);
+#endif
 
     touch(KEEP_PATH);
     if (shell == SHELL_OK) {

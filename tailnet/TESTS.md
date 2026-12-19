@@ -9,6 +9,9 @@ first run. Never read or copy `ux0:/data/tailscale-vita`, which holds the keys.
 
 ## First, because the design depends on them
 
+`daemon/test/starter/` is a small app, TVIT00016, that starts the service the way
+VitDirStat does. Test 2 uses it.
+
 1. **OK.** The service starts while the Tailnet MCP screen stays open, 20
    times, and the Vita never restarts.
 2. **OK.** The service starts from another app by the steps in API.md, with
