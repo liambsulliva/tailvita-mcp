@@ -78,10 +78,14 @@ const sendRequest = async (device: Device, settings: Record<string, string | num
   throw new Error("No app took the request. Open an app that loads recorder_app.suprx, such as Ghost Trick's debug build.");
 };
 
+const FILE_EXISTS = "80010011"; // the system's error for a file that is already there
+
 const waitFor = async (device: Device, seconds: number, isDone: (status: Settings) => boolean) => {
   const deadline = performance.now() + seconds * 1000;
   for (;;) {
     const status = await readStatus(device);
+    if (status.state === "failed" && status.code === FILE_EXISTS)
+      throw new Error("The card already has a recording with that name. Pick another --name.");
     if (status.state === "failed") throw new Error(`The recorder failed: ${JSON.stringify(status)}`);
     if (isDone(status)) return status;
     if (performance.now() > deadline) throw new Error(`The recorder didn't get there in ${seconds} s: ${JSON.stringify(status)}`);

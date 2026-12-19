@@ -56,11 +56,13 @@ test("a request no app takes is cancelled, so a later app doesn't start recordin
 });
 
 test("a failed start says why", async () => {
-  const { device } = fakeVita((_, files) => {
-    files.delete(`${DATA}/request`);
-    files.set(`${DATA}/status`, Buffer.from("state=failed\nstep=codec_memory\n"));
-  });
-  await assert.rejects(start(device, {}), /codec_memory/);
+  const failing = (status: string) =>
+    fakeVita((_, files) => {
+      files.delete(`${DATA}/request`);
+      files.set(`${DATA}/status`, Buffer.from(`state=failed\n${status}\n`));
+    }).device;
+  await assert.rejects(start(failing("step=codec_memory"), {}), /codec_memory/);
+  await assert.rejects(start(failing("step=file\ncode=80010011"), {}), /already has a recording/);
 });
 
 test("pull keeps whole parts, and refuses a long copy unless told", async () => {

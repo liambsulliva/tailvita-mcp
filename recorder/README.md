@@ -25,7 +25,7 @@ node record.mts convert ~/recordings/run-1
 | `--bits 2500000` | Video bits a second at 60 pictures a second. |
 | `--wait 120` | Leaves the request for an app that opens in the next 120 seconds. |
 
-**Long recordings.** A part is closed about every 128 MB, so a crash costs the last seconds and not the whole recording. The recorder stops by itself when the card has less than 512 MB left. `pull` refuses a copy of more than 10 minutes unless it gets `--slow-ok`. Instead, copy `data/screen-recorder/recordings/<name>` over USB and convert that folder.
+**Long recordings.** The recorder starts a new part about every 128 MB, or 8 minutes, and makes sure everything is on the card every 10 seconds. If the app crashes, only the last seconds are missing, and `convert` reads the rest. `status` is one small read over FTP, and 16 of them in under 4 minutes cost no picture. The recorder stops by itself when the card has less than 512 MB left. `pull` refuses a copy of more than 10 minutes unless it gets `--slow-ok`. Instead, copy `data/screen-recorder/recordings/<name>` over USB and convert that folder.
 
 **Matching a log.** The JSON report gives `zeroIsProcessTimeUs`. Add it to a time in the MP4 to get the app's `sceKernelGetProcessTimeWide` at that moment.
 
@@ -52,12 +52,12 @@ The encoder sets the limit. A picture has to be coded before the next one arrive
 
 | Size | Time for one picture | App at 60 a second | App at 30 a second |
 | --- | --- | --- | --- |
-| 480x272 | 14.9 ms, 17.3 at worst | no loss in 37,686 pictures (10.5 minutes) | not tested, but has more time |
-| 640x368 | 22 to 25 ms | loses a third | no loss in 1,414 pictures (47 seconds) |
+| 480x272 | 14.3 ms, 17.1 at worst | no loss in 13,323 pictures (3.7 minutes) | not tested, but has more time |
+| 640x368 | 22.1 ms, 24.1 at worst | loses a third | no loss in 680 pictures (23 seconds) |
 
-- **Space.** Both sizes wrote about 0.26 MB a second, or 5 GB for 5 hours.
-- **Sync.** Over the 10.5 minutes, beeps stayed within 0.3 ms of a fixed offset from the app's own log. The converter assumes a buffer starts to play at most 22 ms after the app hands it over. That figure comes from Ghost Trick, so the true offset in another app may differ.
-- **Card stalls.** The 4 MB buffer holds about 15 seconds. The longest write in the test took 0.32 seconds, in an app that loads nothing itself.
+- **Space.** Both sizes wrote about 0.26 MB a second, or just under 1 GB an hour.
+- **Sync.** Over a 10.5-minute recording, beeps stayed within 0.3 ms of a fixed offset from the app's own log. The converter assumes a buffer starts to play at most 22 ms after the app hands it over. That figure comes from Ghost Trick, so the true offset in another app may differ.
+- **Card stalls.** The 4 MB buffer holds about 15 seconds. The longest write in 10.5 minutes took 0.32 seconds, in an app that loads nothing itself.
 - **Sleep and the home screen.** The recorder is written to reopen its file after the Vita sleeps, and counts a visit to the home screen as a pause. Neither has been tested.
 - **App rights.** Tested in an unsafe app with 0, 29, 77 and 109 MB of extra memory, and in a safe one with 109 MB. The system refuses the plain encoder library to a safe app, so the recorder loads the MP4 recorder library there.
 - **Late modules.** Pictures and sound from a module that the app loads after `recorder_app.suprx` are not recorded. A sound port the app opens later is.
