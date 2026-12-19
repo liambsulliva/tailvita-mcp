@@ -1,0 +1,43 @@
+# Vendored from koalabuttz/tailscale-vita rev 88a992c, crates/tailscale-vita (MIT).
+# Patched in tailvita-mcp: see PATCHES.md. Workspace-inherited fields and
+# dependencies are written out with upstream's workspace values; sibling
+# crates come from the same pinned git revision.
+
+[package]
+name = "tailscale-vita"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[dependencies]
+ts-control   = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
+ts-derp      = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
+ts-disco     = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
+ts-magicsock = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
+ts-ftp       = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
+ts-peerapi   = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
+wg-engine    = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
+netstack     = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
+vita-thread  = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
+vita-fs      = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
+vita-chan    = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
+vita-log     = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
+vita-sync    = { git = "https://github.com/koalabuttz/tailscale-vita", rev = "88a992c" }
+
+serde        = { version = "1", features = ["derive"] }
+serde_json   = "1"
+toml         = { version = "0.8", default-features = false, features = ["parse"] }
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+rand_core    = { version = "0.6", features = ["getrandom"] }
+smoltcp      = { version = "0.12", default-features = false, features = [
+    "std", "log", "medium-ip", "proto-ipv4",
+    "socket-tcp", "socket-udp", "socket-icmp",
+    "socket-tcp-reno",
+] }
+http         = "1"
+httparse     = { version = "1", default-features = false, features = ["std"] }
+thiserror    = "1"

@@ -254,14 +254,14 @@ fn interpret_register_response(
 
     if !parsed.auth_url.is_empty() && !parsed.machine_authorized {
         if auth_key_supplied {
-            warn!(auth_url = %parsed.auth_url, "control.register.fail.auth_url");
+            warn!("control.register.fail.auth_url");
             return Err(ControlError::AuthRejected {
                 auth_url: parsed.auth_url,
             });
         }
         // Interactive path: not fatal. Bubble the URL up so the runtime can
         // publish it (for the on-screen QR) and then re-POST with Followup.
-        info!(auth_url = %parsed.auth_url, "control.register.pending_auth");
+        info!("control.register.pending_auth");
         return Ok(RegistrationOutcome {
             machine_authorized: false,
             node_key_expired: parsed.node_key_expired,

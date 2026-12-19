@@ -20,7 +20,7 @@ pub enum ControlError {
     Url(&'static str),
     #[error("httparse: {0}")]
     HttpParse(String),
-    #[error("auth rejected; AuthURL={auth_url}")]
+    #[error("auth key rejected")]
     AuthRejected { auth_url: String },
     #[error("map watchdog: no frame in {idle_secs}s")]
     MapWatchdog { idle_secs: u64 },

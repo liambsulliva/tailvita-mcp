@@ -26,6 +26,10 @@ Changes from upstream:
    returns it. The listener's local API reports it as the Vita's MagicDNS
    name (`tailnet/API.md`, `GET /node`).
 
+4. **No sign-in link in the log** (`src/register.rs`, `src/error.rs`). The
+   link signs a device in, so the log lines and `AuthRejected`'s text leave
+   it out.
+
 To refresh: copy `crates/ts-control/src` from the new upstream rev, re-apply
-changes 1 and 3 (drop 1 if upstream has fixed range parsing), and update the
+changes 1, 3 and 4 (drop 1 if upstream has fixed range parsing), and update the
 versions in `Cargo.toml` from upstream's `[workspace.dependencies]`.

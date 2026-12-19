@@ -1,6 +1,6 @@
 [package]
 name = "tailnet-listener"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 license = "MIT"
 publish = false
@@ -50,6 +50,8 @@ ring = { git = "https://github.com/vita-rust/ring", branch = "v0.17.14-vita" }
 # ts-control with the packet-filter IP-range fix (vendor/ts-control/PATCHES.md).
 [patch."https://github.com/koalabuttz/tailscale-vita"]
 ts-control = { path = "vendor/ts-control" }
+# tailscale-vita with the sign-in under the listener's control (vendor/tailscale-vita/PATCHES.md).
+tailscale-vita = { path = "vendor/tailscale-vita" }
 # wg-engine with per-packet log lines at debug (vendor/wg-engine/PATCHES.md).
 wg-engine  = { path = "vendor/wg-engine" }
 # netstack with a limit on half-open listener sockets (vendor/netstack/PATCHES.md).
