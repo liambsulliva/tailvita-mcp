@@ -34,7 +34,32 @@ agent on liams-nas ── dotagents bin/vita ──┬── LAN 10.0.0.151 ─�
 
 ### Screenshots
 
-Screenshots are the Vita's own: `bin/vita screenshot` fires hold-PS-press-Start through the companion's synthetic input, waits for the new image under `ux0:/picture/SCREENSHOT/<app>/`, pulls it and deletes it on the Vita. This needs no plugin change. An app that blocks system screenshots gives no image.
+`bin/vita screenshot` first asks the Tailnet Daemon (`TVIT00013`, on the `bg-plugin` branch) for a JPEG from its capture port, 1339. If that port is closed, it uses the Vita's own screenshot: it fires hold-PS-press-Start through the companion's synthetic input, waits for the new image under `ux0:/picture/SCREENSHOT/<app>/`, pulls it and deletes it on the Vita. An app that blocks system screenshots gives no image.
+
+### Live capture
+
+`stream.mts` reads the capture port over and over. It writes the JPEGs to stdout as MJPEG and one JSON line for each frame to stderr. It needs Node 24 and dotagents' `bin/vita.mts`, and the Tailnet Daemon must be running on the Vita.
+
+```sh
+node stream.mts 20 > clip.mjpeg 2> frames.jsonl   # 20 frames
+node stream.mts | ffplay -f mjpeg -                # until you close it
+```
+
+| Option | Effect |
+| --- | --- |
+| `[frame-count]` | Stops after that many frames. Without it the stream runs until it is closed. |
+| `--quality 1-100` | Sets the JPEG quality. The default is 85 on the LAN and 70 over the tailnet. |
+| `--overlap` | Asks for the next frame while the current one is arriving. It has no effect over the tailnet, where the daemon accepts one capture connection at a time. Not yet tested on the Vita. |
+
+In each JSON line, `offset` and `bytes` locate the frame in stdout. `requested` and `received` are this machine's clock in milliseconds, and the daemon took the picture between the two. With `--overlap` that window also covers the wait behind the previous frame.
+
+**Frame rate.** Expect 1 to 2 frames a second on the LAN and less over the tailnet, so use it to see what is on screen and not to judge animation timing. The daemon encodes on the Vita's CPU and needs a new connection for each frame. A lower `--quality` sends fewer bytes, which helps most on a slow link: on a phone hotspot a frame took 23 s at 85 (103 KB) and 14 s at 70 (71 KB).
+
+**Enlarged-memory games.** Capture works with one in front, and was measured with Ghost Trick on 2026-11-20. Launching the game makes the Vita end the daemon, and its watchdog brings it back about 25 s later. A running stream fails at that point, so start it again once the daemon is back. The stream never falls back to the system screenshot, which would end the daemon again.
+
+A request refused after the first frame is tried again for 10 s, because the tailnet forwarder can hold its one capture slot for a moment after a picture. A refusal on the first frame fails at once.
+
+Tests, with no Vita needed: `~/.dotagents/bin/mac-run node --test stream.test.mts`.
 
 ## Rules for deploying companion modules
 
