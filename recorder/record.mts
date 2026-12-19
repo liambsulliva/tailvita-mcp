@@ -219,8 +219,12 @@ const main = async (argv: string[]) => {
   }
 };
 
-if (import.meta.main)
+if (import.meta.main) {
+  process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") throw error; // a closed pipe, as with head, must not end a pull
+  });
   await main(process.argv.slice(2)).catch((error: Error) => {
     process.stderr.write(error.message + "\n");
     process.exitCode = 2;
   });
+}
