@@ -75,7 +75,8 @@ static struct flip flips[FLIPS];
 static volatile uint32_t flip_head, flip_tail;
 static volatile int slot_busy[ENCODER_PICTURES];
 static volatile int recording;   // the screen thread runs while set
-static volatile int taking_sound; // the hooks add records while set
+static volatile int taking_flips; // the picture hook queues while set
+static volatile int taking_sound; // the sound hooks add records while set
 static volatile int finishing;   // the writer leaves once the ring is empty
 static volatile int card_failed;
 static volatile int split_waits;
@@ -208,7 +209,7 @@ static int on_flip(tai_hook_ref_t original, const SceDisplayFrameBuf *shown, int
 {
     uint16_t refresh = sceDisplayGetVcount();
 
-    if (!recording || !shown || !shown->base)
+    if (!taking_flips || !shown || !shown->base)
         return TAI_CONTINUE(int, original, shown, sync);
     counters.flips++;
     if (flip_head - flip_tail >= FLIPS) {
@@ -363,6 +364,8 @@ static int screen_thread(SceSize size, void *arguments)
 
     sceDisplayWaitVblankStart();
     uint16_t last_count = sceDisplayGetVcount();
+    // pictures from before this refresh would pile up unseen and count as lost
+    taking_flips = 1;
     while (recording) {
         sceDisplayWaitVblankStart();
         uint64_t now = sceKernelGetProcessTimeWide();
@@ -688,7 +691,7 @@ static void record(void)
     screen = start_thread("recorder_screen", screen_thread, SCREEN_PRIORITY, NULL, 0);
 
     const char *reason = wait_for_stop();
-    recording = 0;
+    recording = taking_flips = 0;
     join(screen);
     sceKernelSignalSema(queue_signal, 1);
     join(coder);
