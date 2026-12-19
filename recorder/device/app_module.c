@@ -285,7 +285,7 @@ static void install_hooks(void)
 
 static int free_slot(void)
 {
-    for (int slot = 0; slot < ENCODER_PICTURES; slot++)
+    for (int slot = 0; slot < encoder.picture_count; slot++)
         if (!slot_busy[slot])
             return slot;
     return -1;
@@ -397,7 +397,7 @@ static int screen_thread(SceSize size, void *arguments)
     return sceKernelExitThread(0);
 }
 
-static void put_video(const struct picture *picture, const struct encoded *out)
+static void put_video(const struct picture *picture, const struct encoded *out, uint32_t took)
 {
     struct pack_header header = {
         .type = PACK_VIDEO,
@@ -405,6 +405,7 @@ static void put_video(const struct picture *picture, const struct encoded *out)
         .time_us = picture->time_us,
         .a = picture->refresh,
         .b = picture->number,
+        .d = took,
     };
 
     sceKernelLockMutex(ring_lock, 1, NULL);
@@ -438,7 +439,7 @@ static int encoder_thread(SceSize size, void *arguments)
             counters.encode_failed++;
             counters.last_error = result;
         } else if (out.bytes) {
-            put_video(has_inside ? &inside : &picture, &out);
+            put_video(has_inside ? &inside : &picture, &out, took);
         }
         if (is_last)
             break;

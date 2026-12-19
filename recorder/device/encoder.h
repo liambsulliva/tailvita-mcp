@@ -3,7 +3,7 @@
 
 #include "avcenc.h"
 
-#define ENCODER_PICTURES 6
+#define ENCODER_PICTURES 16 // at most, fewer when they are large
 
 struct contiguous {
     SceUID block;
@@ -18,6 +18,7 @@ struct encoder {
     struct contiguous codec;
     struct contiguous pictures;
     uint8_t *picture[ENCODER_PICTURES];
+    int picture_count;
     uintptr_t library;
     uintptr_t stream;
     uintptr_t frames;
