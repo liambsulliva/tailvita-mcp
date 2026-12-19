@@ -1131,6 +1131,7 @@ dependencies = [
  "ts-control",
  "vita-fs",
  "vita-log",
+ "vita-sync",
 ]
 
 [[package]]

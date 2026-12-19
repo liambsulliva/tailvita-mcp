@@ -1,20 +1,20 @@
-//! Tailnet listener for the PS Vita.
+//! Tailnet MCP's service for the PS Vita.
 //!
-//! Brings up the tailscale-vita runtime with the node identity the demo
-//! (TVIT00010) registered, then forwards tailnet TCP connections to the
-//! companion's loopback services: FTP on 1337 and the command port on
-//! 1338. Runs while the app is open; there is no UI, progress goes to
-//! `ux0:data/tailnet-listener/listener.log`. Apps on the Vita can add
-//! forwards at run time through the local API (`api.rs`).
+//! Runs the tailscale-vita runtime with the node identity the demo
+//! (TVIT00010) uses too, then forwards tailnet TCP connections to services on
+//! the Vita's loopback: VitaCompanion's FTP (1337) and command port (1338)
+//! while sharing is on, and ports that apps add through the local API
+//! (`api.rs`). There is no UI; progress goes to
+//! `ux0:data/tailnet-listener/listener.log`.
 
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use netstack::TcpListener;
-use tailscale_vita::{run_supervised, OnlineState, Runtime};
+use tailscale_vita::Runtime;
 use vita_log::{error, info, warn, LogConfig, LogError};
 
 mod api;
@@ -24,11 +24,18 @@ mod capture;
 mod config;
 mod forwards;
 mod ftp;
+mod http;
+mod hub;
+mod page;
+mod signin;
 mod sys;
+mod tai;
 
-use bridge::{Shared, Slot};
-use config::{ForwardKind, ListenerConfig};
+use bridge::{Shared, Slot, Stop};
+use config::{Forward, ForwardKind, ListenerConfig};
 use forwards::REGISTRY;
+use hub::{Hub, Places};
+use signin::SignInState;
 
 #[cfg(target_os = "vita")]
 const LOG_PATH: &str = "ux0:data/tailnet-listener/listener.log";
@@ -73,6 +80,10 @@ const ACCEPT_STALL_LIMIT: Duration = Duration::from_secs(30);
 /// service. A pass is one second plus a file check.
 #[cfg(all(target_os = "vita", feature = "daemon"))]
 const MAIN_STALL_SECS: u32 = 45;
+/// How often the main loop checks whether the apps that use the service
+/// still run.
+#[cfg(feature = "daemon")]
+const APP_CHECK_PASSES: u32 = 5;
 /// Main-loop passes (one a second) after which an open of the launcher counts
 /// as having worked.
 const OPEN_CONFIRM_PASSES: u32 = 60;
@@ -217,21 +228,38 @@ fn run(loaded: Result<(ListenerConfig, bool), config::LoadError>) {
             return;
         }
     };
-    let rc = match lcfg.runtime_config() {
-        Ok(rc) => rc,
+    let loaded = lcfg.runtime_config();
+    let has_auth_key = loaded.as_ref().is_ok_and(|rc| !rc.auth_key.trim().is_empty());
+    // The demo's key file. Without it and without an auth key this Vita has
+    // never been signed in, and Tailscale isn't contacted.
+    let state_dir = std::path::PathBuf::from(&lcfg.state_dir);
+    let _ = vita_fs::create_dir_all(&state_dir);
+    let has_node_key = vita_fs::read(&state_dir.join("node.priv")).is_ok();
+    let dir = std::path::Path::new(config::CONFIG_DIR);
+    let signin: &'static SignInState = Box::leak(Box::new(SignInState::new(dir, has_auth_key || has_node_key)));
+    // The app build has no screen with the switch, so there it starts on.
+    let is_shared_before = lcfg.forwards_companion() || cfg!(not(feature = "daemon"));
+    let has_own_forwards = !lcfg.own_forwards().is_empty();
+    let hub: &'static Hub = Box::leak(Box::new(Hub::new(Places::default(), is_shared_before, has_own_forwards)));
+    let rc = match loaded {
+        Ok(rc) => Some(rc),
         Err(e) => {
-            error!(error = %e, "listener.runtime_config.unavailable; run the tailscale-vita demo once to join the tailnet");
-            return;
+            error!(error = %e, "listener.runtime_config.unavailable");
+            signin.fail("the Tailscale config can't be read".into());
+            None
         }
     };
-    info!(
-        control_url = %rc.control_url,
-        hostname = %rc.hostname,
-        state_dir = %rc.state_dir,
-        has_auth_key = !rc.auth_key.is_empty(),
-        forwards = lcfg.forwards.len(),
-        "listener.config.loaded"
-    );
+    if let Some(rc) = &rc {
+        info!(
+            control_url = %rc.control_url,
+            hostname = %rc.hostname,
+            state_dir = %rc.state_dir,
+            has_auth_key,
+            has_node_key,
+            shared = hub.is_shared(),
+            "listener.config.loaded"
+        );
+    }
     for f in &lcfg.forwards {
         info!(port = f.port, target = f.target_port(), kind = ?f.kind, max_conns = f.max_conns, "listener.forward");
     }
@@ -240,8 +268,11 @@ fn run(loaded: Result<(ListenerConfig, bool), config::LoadError>) {
     #[cfg(feature = "daemon")]
     let lcfg = with_capture(lcfg);
     let mut reserved: Vec<u16> = lcfg.forwards.iter().map(|f| f.port).collect();
-    reserved.extend([api::API_PORT, INSTANCE_LOCK_PORT]);
-    api::start(reserved, &REGISTRY, node_now);
+    reserved.extend([hub::FTP_PORT, hub::COMMAND_PORT, 1339, api::API_PORT, INSTANCE_LOCK_PORT]);
+    api::start(reserved, &REGISTRY, hub, signin);
+    if hub.resume_setup(uptime_ms()) {
+        page::start(hub, signin);
+    }
     sys::trace::note(b"service: capture helper checked; starting the tailnet runtime\n");
     let lcfg = Arc::new(lcfg);
     let runtime = {
@@ -249,27 +280,11 @@ fn run(loaded: Result<(ListenerConfig, bool), config::LoadError>) {
         thread::Builder::new()
             .name("ts-runtime".into())
             .stack_size(RUNTIME_STACK)
-            .spawn(move || {
-                // The listener runs until the user closes it; the OS ends
-                // the process then, so the supervisor never needs to stop.
-                // A failed bring-up (no route yet, control unreachable) used
-                // to end the process; try again instead, more slowly each time.
-                let mut failures = 0u32;
-                loop {
-                    match run_supervised(rc.clone(), || false, |rt| Session::start(rt, &lcfg)) {
-                        Ok(s) => {
-                            info!(?s, "listener.runtime.exit");
-                            break;
-                        }
-                        Err(e) => {
-                            failures += 1;
-                            let wait = retry_delay(failures);
-                            error!(error = %e, failures, retry_secs = wait.as_secs(), "listener.runtime.up_failed");
-                            vita_log::flush();
-                            thread::sleep(wait);
-                        }
-                    }
-                }
+            .spawn(move || match rc {
+                Some(rc) => signin.run(rc, |rt| Session::start(rt, &lcfg, hub)),
+                None => loop {
+                    thread::park();
+                },
             })
     };
     let runtime = match runtime {
@@ -324,6 +339,22 @@ fn run(loaded: Result<(ListenerConfig, bool), config::LoadError>) {
         if lcfg.keep_awake {
             sys::power_tick();
         }
+        #[cfg(feature = "daemon")]
+        if passes % APP_CHECK_PASSES == 0 {
+            drop_closed_apps(hub);
+        }
+        // VitaCompanion can come up while only the page asks for it.
+        if hub.is_shared() || hub.is_page_wanted(uptime_ms()) {
+            hub.probe(uptime_ms());
+        }
+        #[cfg(feature = "daemon")]
+        {
+            let ftp: Vec<_> = REGISTRY.list().into_iter().map(|e| e.app).collect();
+            if hub.should_exit(!hub.users(&ftp).is_empty(), uptime_ms()) {
+                info!("listener.exit: nothing uses the service, or it was told to stop");
+                end_on_purpose();
+            }
+        }
         let heap = sys::heap_use();
         heap_peak.sample(heap);
         if last_status.elapsed() >= STATUS_EVERY {
@@ -346,14 +377,40 @@ fn run(loaded: Result<(ListenerConfig, bool), config::LoadError>) {
         if vita_fs::read(std::path::Path::new(STOP_PATH)).is_ok() {
             // The runtime thread never returns by itself; leave it to the OS.
             info!(path = STOP_PATH, "listener.stop_requested");
-            vita_log::flush();
-            thread::sleep(Duration::from_millis(300));
-            std::process::exit(0);
+            end_on_purpose();
         }
         thread::sleep(Duration::from_secs(1));
     }
     let _ = runtime.join();
     info!("listener.done");
+}
+
+/// End the service in a way that the watchdog and the start guard don't take
+/// for a crash.
+#[cfg(feature = "daemon")]
+fn end_on_purpose() -> ! {
+    hub::clear_run_files(std::path::Path::new(config::CONFIG_DIR));
+    let _ = vita_fs::remove_file(std::path::Path::new(api::TOKEN_PATH));
+    vita_log::flush();
+    // Long enough for the answer to POST /stop to leave.
+    thread::sleep(Duration::from_millis(300));
+    std::process::exit(0);
+}
+
+/// Forget apps that were closed without a goodbye, and their forwards.
+#[cfg(feature = "daemon")]
+fn drop_closed_apps(hub: &Hub) {
+    for app in hub.apps() {
+        if !sys::is_app_running(&app) {
+            info!(app, "listener.app.closed");
+            hub.remove_app(&app);
+        }
+    }
+    for app in REGISTRY.list().into_iter().filter_map(|e| e.app) {
+        if !sys::is_app_running(&app) && REGISTRY.remove_app(&app) {
+            info!(app, "listener.forward.app_closed");
+        }
+    }
 }
 
 /// Start the screenshot port and, if it is up, forward the same tailnet
@@ -373,9 +430,14 @@ fn with_capture(mut lcfg: ListenerConfig) -> ListenerConfig {
     lcfg
 }
 
-/// Wait before bring-up attempt `failures + 1`: 5 s, doubling to 60 s.
-fn retry_delay(failures: u32) -> Duration {
-    Duration::from_secs((5u64 << failures.saturating_sub(1).min(4)).min(60))
+/// Who asked for a tailnet port.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    Config,
+    /// The VitaCompanion switch.
+    Companion,
+    /// An app, through the local API.
+    App,
 }
 
 struct PortListener {
@@ -385,23 +447,24 @@ struct PortListener {
     is_ftp: bool,
     max_conns: usize,
     active: Arc<AtomicUsize>,
-    /// Added through the local API, not config.toml.
-    added: bool,
+    owner: Owner,
+    /// Closes the connections of this port.
+    stop: Stop,
 }
 
-type NodeFn = Arc<dyn Fn() -> api::Node + Send + Sync>;
-
-/// How the current session reads the node for the local API; `None` while
-/// no runtime incarnation is up.
-static NODE: Mutex<Option<NodeFn>> = Mutex::new(None);
-
-fn set_node(f: Option<NodeFn>) {
-    *NODE.lock().unwrap_or_else(|e| e.into_inner()) = f;
-}
-
-fn node_now() -> api::Node {
-    let f = NODE.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    f.map_or_else(api::Node::default, |f| f())
+impl PortListener {
+    fn new(listener: TcpListener, f: &Forward, owner: Owner, session: &Stop) -> PortListener {
+        PortListener {
+            listener,
+            port: f.port,
+            target: f.target_port(),
+            is_ftp: f.kind == ForwardKind::Ftp,
+            max_conns: f.max_conns,
+            active: Arc::new(AtomicUsize::new(0)),
+            owner,
+            stop: session.for_port(),
+        }
+    }
 }
 
 /// Listeners and connections bound to one runtime incarnation.
@@ -409,28 +472,18 @@ fn node_now() -> api::Node {
 struct Session {
     shared: Arc<Shared>,
     accept: Option<thread::JoinHandle<()>>,
+    hub: &'static Hub,
 }
 
 impl Session {
-    fn start(rt: &Runtime, cfg: &ListenerConfig) -> Session {
+    fn start(rt: &Runtime, cfg: &ListenerConfig, hub: &'static Hub) -> Session {
         let snapshot = rt.snapshot();
-        let node_snapshot = Arc::clone(&snapshot);
-        set_node(Some(Arc::new(move || {
-            let s = node_snapshot.read();
-            let ip = s.our_addrs.first().map(|a| a.addr);
-            api::Node {
-                // Degraded is a slow link, not a lost one: forwards still work.
-                up: ip.is_some() && matches!(s.lifecycle, OnlineState::Online | OnlineState::Degraded),
-                ip,
-                name: ts_control::netmap::self_name().and_then(|n| api::magicdns_name(&n)),
-            }
-        })));
         let tailnet_ip: bridge::IpSource = Arc::new(move || -> Option<Ipv4Addr> {
             snapshot.read().our_addrs.first().map(|a| a.addr)
         });
         let shared = Arc::new(Shared {
             stack: rt.netstack().handle(),
-            stop: Arc::new(AtomicBool::new(false)),
+            stop: Stop::default(),
             tailnet_ip,
             idle: Duration::from_secs(cfg.idle_timeout_secs),
             data_idle: Duration::from_secs(cfg.data_idle_timeout_secs),
@@ -440,35 +493,27 @@ impl Session {
         });
 
         let mut listeners = Vec::new();
-        for f in &cfg.forwards {
+        for f in &cfg.own_forwards() {
             let pool = f.listen_pool();
             match TcpListener::bind(rt.netstack(), f.port, pool) {
                 Ok(listener) => {
                     info!(port = f.port, pool, "listener.listen");
-                    listeners.push(PortListener {
-                        listener,
-                        port: f.port,
-                        target: f.target_port(),
-                        is_ftp: f.kind == ForwardKind::Ftp,
-                        max_conns: f.max_conns,
-                        active: Arc::new(AtomicUsize::new(0)),
-                        added: false,
-                    });
+                    listeners.push(PortListener::new(listener, f, Owner::Config, &shared.stop));
                 }
                 Err(e) => warn!(port = f.port, error = %e, "listener.bind_failed"),
             }
         }
 
-        let bound = !listeners.is_empty();
-        // Forwards added through the API bind on the accept thread, which
-        // also runs when no config.toml port could be bound.
+        // VitaCompanion's ports and forwards added through the API bind on
+        // the accept thread, so it always runs.
         REGISTRY.session_started();
         let accept = {
             let sh = Arc::clone(&shared);
+            let companion = cfg.companion_forwards();
             match thread::Builder::new()
                 .name("accept".into())
                 .stack_size(ACCEPT_STACK)
-                .spawn(move || accept_loop(sh, listeners))
+                .spawn(move || accept_loop(sh, listeners, companion, hub))
             {
                 Ok(h) => Some(h),
                 Err(e) => {
@@ -482,17 +527,15 @@ impl Session {
         }
         // Started even when the thread could not be spawned: listeners with
         // nothing accepting from them are exactly the stall to catch.
-        if bound {
-            ACCEPT_BEAT.start(uptime_ms());
-            sys::trace::note(b"service: on the tailnet, ports bound\n");
-        }
-        Session { shared, accept }
+        ACCEPT_BEAT.start(uptime_ms());
+        sys::trace::note(b"service: on the tailnet\n");
+        Session { shared, accept, hub }
     }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::Release);
+        self.shared.stop.end_session();
         // The beat stays on while joining, so a thread that never comes back
         // is still caught.
         if let Some(h) = self.accept.take() {
@@ -500,7 +543,7 @@ impl Drop for Session {
         }
         ACCEPT_BEAT.stop();
         REGISTRY.session_ended();
-        set_node(None);
+        self.hub.set_bound(Vec::new());
         let deadline = Instant::now() + SESSION_DRAIN;
         while self.shared.live.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(50));
@@ -513,12 +556,45 @@ impl Drop for Session {
     }
 }
 
+/// Open and close VitaCompanion's ports after its switch. Runs on the accept
+/// thread, which owns the listeners.
+fn sync_companion(sh: &Shared, listeners: &mut Vec<PortListener>, companion: &[Forward], hub: &Hub) {
+    if !hub.is_shared() {
+        listeners.retain(|l| {
+            if l.owner != Owner::Companion {
+                return true;
+            }
+            l.stop.close_port();
+            info!(port = l.port, "listener.companion.closed");
+            false
+        });
+        return;
+    }
+    let mut bound = Vec::new();
+    for f in companion {
+        let is_open = listeners.iter().any(|l| l.port == f.port)
+            || match TcpListener::bind_handle(&sh.stack, f.port, f.listen_pool()) {
+                Ok(listener) => {
+                    info!(port = f.port, "listener.companion.open");
+                    listeners.push(PortListener::new(listener, f, Owner::Companion, &sh.stop));
+                    true
+                }
+                Err(e) => {
+                    warn!(port = f.port, error = %e, "listener.companion.bind_failed");
+                    false
+                }
+            };
+        bound.push((f.port, is_open));
+    }
+    hub.set_bound(bound);
+}
+
 /// Bind the API's forwards that have no listener yet and drop the ones the
 /// API removed. Runs on the accept thread, which owns the listeners.
 fn sync_added(sh: &Shared, listeners: &mut Vec<PortListener>) {
     let (_, wanted) = REGISTRY.snapshot();
     listeners.retain(|l| {
-        let keep = !l.added || wanted.iter().any(|e| e.port == l.port);
+        let keep = l.owner != Owner::App || wanted.iter().any(|e| e.port == l.port);
         if !keep {
             info!(port = l.port, "listener.forward.removed");
         }
@@ -537,15 +613,14 @@ fn sync_added(sh: &Shared, listeners: &mut Vec<PortListener>) {
         match TcpListener::bind_handle(&sh.stack, e.port, forwards::POOL) {
             Ok(listener) => {
                 info!(port = e.port, "listener.forward.added");
-                listeners.push(PortListener {
-                    listener,
+                let f = Forward {
                     port: e.port,
-                    target: e.port,
-                    is_ftp: true,
+                    target: None,
+                    kind: ForwardKind::Ftp,
                     max_conns: forwards::MAX_CONNS,
-                    active: Arc::new(AtomicUsize::new(0)),
-                    added: true,
-                });
+                    listen_pool: None,
+                };
+                listeners.push(PortListener::new(listener, &f, Owner::App, &sh.stop));
                 REGISTRY.set_state(e.port, forwards::State::Listening);
             }
             Err(err) => {
@@ -556,16 +631,17 @@ fn sync_added(sh: &Shared, listeners: &mut Vec<PortListener>) {
     }
 }
 
-fn accept_loop(sh: Arc<Shared>, mut listeners: Vec<PortListener>) {
+fn accept_loop(sh: Arc<Shared>, mut listeners: Vec<PortListener>, companion: Vec<Forward>, hub: &Hub) {
     let mut accepted = 0u32;
     let mut seen = None;
     let mut next = 0usize;
-    while !sh.stop.load(Ordering::Acquire) {
+    while !sh.stop.is_set() {
         // Checked before every listener, not once a pass, so a forward the
         // API adds binds within one accept slice.
         let generation = REGISTRY.generation();
         if seen != Some(generation) {
             seen = Some(generation);
+            sync_companion(&sh, &mut listeners, &companion, hub);
             sync_added(&sh, &mut listeners);
         }
         if listeners.is_empty() {
@@ -586,7 +662,8 @@ fn accept_loop(sh: Arc<Shared>, mut listeners: Vec<PortListener>) {
                     match Slot::try_acquire(&l.active, l.max_conns) {
                         Some(slot) => {
                             info!(%peer, port = l.port, count = accepted, "listener.accept");
-                            bridge::spawn_conn(Arc::clone(&sh), stream, peer, l.port, l.target, l.is_ftp, slot);
+                            let sh = Arc::new(Shared { stop: l.stop.clone(), ..(*sh).clone() });
+                            bridge::spawn_conn(sh, stream, peer, l.port, l.target, l.is_ftp, slot);
                         }
                         None => {
                             warn!(%peer, port = l.port, max = l.max_conns, "listener.accept.over_cap");
@@ -659,12 +736,5 @@ mod tests {
         rotate_log_at_start(&dir.join("missing.log"), 10, 2);
         rotate_log_at_start(std::path::Path::new("no-such-listener.log"), 10, 2);
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn retry_delay_doubles_from_five_seconds_and_stops_at_a_minute() {
-        let secs: Vec<u64> = (1..=6).map(|n| retry_delay(n).as_secs()).collect();
-        assert_eq!(secs, [5, 10, 20, 40, 60, 60]);
-        assert_eq!(retry_delay(u32::MAX).as_secs(), 60);
     }
 }

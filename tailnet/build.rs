@@ -26,6 +26,7 @@ fn main() {
         println!("cargo::rustc-link-search=native={vitasdk}/arm-vita-eabi/lib");
         println!("cargo::rustc-link-arg=-lSceProcessmgr_stub");
         println!("cargo::rustc-link-arg=-lSceSysmem_stub");
+        println!("cargo::rustc-link-arg=-lSceAppMgr_stub");
 
         // The background service calls the kernel capture helper
         // (daemon/capture_kernel.c). Its stub library is built by

@@ -71,6 +71,37 @@ pub fn free_memory() -> FreeMemory {
     FreeMemory { user_kb: -1, cdram_kb: -1, phycont_kb: -1 }
 }
 
+/// Whether the app with this title id runs, also while it is suspended.
+/// True when the system can't say, so a user is never dropped by mistake.
+#[cfg(all(target_os = "vita", feature = "daemon"))]
+pub fn is_app_running(title_id: &str) -> bool {
+    use std::ffi::{c_char, CString};
+    extern "C" {
+        fn sceAppMgrGetIdByName(pid: *mut i32, name: *const c_char) -> i32;
+    }
+    /// Answers that say nothing about the app: the system is busy, or this
+    /// process may not ask.
+    const NO_ANSWER: [u32; 2] = [0x8080_2000, 0x8080_201F];
+    let Ok(name) = CString::new(title_id) else { return false };
+    let mut pid = -1;
+    // SAFETY: a valid out-parameter and a C string that outlives the call.
+    let rc = unsafe { sceAppMgrGetIdByName(&mut pid, name.as_ptr()) };
+    if NO_ANSWER.contains(&(rc as u32)) {
+        use std::sync::atomic::{AtomicI32, Ordering};
+        static LAST: AtomicI32 = AtomicI32::new(0);
+        if LAST.swap(rc, Ordering::Relaxed) != rc {
+            vita_log::warn!(title_id, rc = format!("{:08X}", rc as u32), "sys.app_running.unknown");
+        }
+        return true;
+    }
+    rc >= 0 && pid > 0
+}
+
+#[cfg(all(not(target_os = "vita"), feature = "daemon"))]
+pub fn is_app_running(_title_id: &str) -> bool {
+    true
+}
+
 /// newlib heap use, in KiB. Rust's allocator is newlib's malloc on the Vita,
 /// so this covers every Rust and C allocation (not thread stacks).
 #[derive(Clone, Copy, Default)]

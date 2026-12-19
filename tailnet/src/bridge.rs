@@ -59,11 +59,39 @@ pub static ACTIVE_DATA: AtomicUsize = AtomicUsize::new(0);
 
 pub type IpSource = Arc<dyn Fn() -> Option<Ipv4Addr> + Send + Sync>;
 
+/// Why a connection has to end: its session is over, or its port was closed.
+#[derive(Clone, Default)]
+pub struct Stop {
+    session: Arc<AtomicBool>,
+    port: Arc<AtomicBool>,
+}
+
+impl Stop {
+    /// The same session with a port flag of its own.
+    pub fn for_port(&self) -> Stop {
+        Stop { session: Arc::clone(&self.session), port: Arc::default() }
+    }
+
+    pub fn end_session(&self) {
+        self.session.store(true, Ordering::Release);
+    }
+
+    pub fn close_port(&self) {
+        self.port.store(true, Ordering::Release);
+    }
+
+    pub fn is_set(&self) -> bool {
+        self.session.load(Ordering::Acquire) || self.port.load(Ordering::Acquire)
+    }
+}
+
 /// State shared by every connection of one runtime incarnation.
+#[derive(Clone)]
 pub struct Shared {
     pub stack: StackHandle,
-    /// Set when the session is torn down (app exit or relogin).
-    pub stop: Arc<AtomicBool>,
+    /// Set when the session is torn down (app exit or relogin), or when
+    /// this port is closed.
+    pub stop: Stop,
     pub tailnet_ip: IpSource,
     pub idle: Duration,
     pub data_idle: Duration,
@@ -91,14 +119,14 @@ impl Slot {
         max: usize,
         wait: Duration,
         poll: Duration,
-        stop: &AtomicBool,
+        stop: &Stop,
     ) -> Option<Slot> {
         let deadline = Instant::now() + wait;
         loop {
             if let Some(slot) = Slot::try_acquire(counter, max) {
                 return Some(slot);
             }
-            if stop.load(Ordering::Acquire) || Instant::now() >= deadline {
+            if stop.is_set() || Instant::now() >= deadline {
                 return None;
             }
             thread::sleep(poll);
@@ -197,13 +225,13 @@ fn bridge(
     let reader = {
         let local = Arc::clone(&local);
         let done = Arc::clone(&done);
-        let stop = Arc::clone(&sh.stop);
+        let stop = sh.stop.clone();
         thread::Builder::new()
             .name("fwd-rd".into())
             .stack_size(READER_STACK)
             .spawn(move || {
                 let mut buf = vec![0u8; CHUNK];
-                while !done.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
+                while !done.load(Ordering::Acquire) && !stop.is_set() {
                     match (&*local).read(&mut buf) {
                         Ok(0) => break,
                         Ok(n) => {
@@ -226,8 +254,8 @@ fn bridge(
     let (mut up, mut down) = (0u64, 0u64);
     let mut last = Instant::now();
     let reason = loop {
-        if sh.stop.load(Ordering::Acquire) {
-            break "session-stop";
+        if sh.stop.is_set() {
+            break "stopped";
         }
         let mut busy = false;
         match rx.try_recv() {
@@ -463,7 +491,7 @@ fn data_conn(
 ) {
     let deadline = Instant::now() + DATA_ACCEPT_TIMEOUT;
     let (ts, peer) = loop {
-        if cancel.load(Ordering::Acquire) || sh.stop.load(Ordering::Acquire) {
+        if cancel.load(Ordering::Acquire) || sh.stop.is_set() {
             return;
         }
         match listener.accept_timeout(DATA_ACCEPT_SLICE) {
@@ -504,7 +532,7 @@ mod tests {
     #[test]
     fn a_slot_freed_while_waiting_is_taken() {
         let count = Arc::new(AtomicUsize::new(0));
-        let stop = AtomicBool::new(false);
+        let stop = Stop::default();
         let held = Slot::try_acquire(&count, 1).unwrap();
         assert!(Slot::try_acquire(&count, 1).is_none(), "the only slot is held");
         let releaser = thread::spawn(move || {
@@ -521,16 +549,26 @@ mod tests {
     fn waiting_for_a_slot_gives_up_at_the_deadline_or_on_stop() {
         let count = Arc::new(AtomicUsize::new(0));
         let _held = Slot::try_acquire(&count, 1).unwrap();
-        let stop = AtomicBool::new(false);
+        let stop = Stop::default();
         let started = Instant::now();
         assert!(Slot::acquire_within(&count, 1, Duration::from_millis(40), Duration::from_millis(5), &stop).is_none());
         assert!(started.elapsed() >= Duration::from_millis(40));
 
-        stop.store(true, Ordering::Release);
+        stop.end_session();
         let started = Instant::now();
         assert!(Slot::acquire_within(&count, 1, Duration::from_secs(5), Duration::from_millis(5), &stop).is_none());
         assert!(started.elapsed() < Duration::from_secs(1), "stop ends the wait at once");
         assert_eq!(count.load(Ordering::Acquire), 1, "a failed wait takes nothing");
+    }
+
+    #[test]
+    fn closing_a_port_leaves_the_other_ports_open() {
+        let session = Stop::default();
+        let (a, b) = (session.for_port(), session.for_port());
+        a.close_port();
+        assert!(a.clone().is_set() && !b.is_set() && !session.is_set());
+        session.end_session();
+        assert!(b.is_set());
     }
 
     #[test]

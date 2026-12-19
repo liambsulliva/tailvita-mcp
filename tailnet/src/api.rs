@@ -1,56 +1,43 @@
-//! The listener's local HTTP API on `127.0.0.1:41112`, for apps on the Vita
-//! (VitDirStat first). It reports the Vita's tailnet state and address, and
-//! adds and removes tailnet forwards at run time.
+//! The listener's local HTTP API on `127.0.0.1:41112`, for apps on the Vita:
+//! Tailnet MCP's own screen and VitDirStat. It reports the tailnet's state,
+//! drives the sign-in, the VitaCompanion switch and its setup, and adds and
+//! removes tailnet forwards.
 //!
 //! Every request must come from loopback and carry the token that the
 //! listener writes to `TOKEN_PATH` at start-up, as `Authorization: Bearer
-//! <token>`. The token changes on every start. Requests are handled one at a
-//! time on one thread. The protocol is documented in `tailnet/API.md`.
+//! <token>`. The token changes on every start. The protocol is documented in
+//! `tailnet/API.md`.
 //!
 //! The port is upstream's LocalAPI port. The listener turns upstream's
 //! LocalAPI off (see `config.rs`), because its unauthenticated `logout`,
 //! `down` and `up` let any app on the Vita take it off the tailnet.
 
-use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::Path;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use vita_log::{error, info, warn};
 
 use crate::forwards::{AddError, Added, Registry, State, MAX_FORWARDS, MIN_PORT};
+use crate::http::{self, Bad, Request};
+use crate::hub::{is_title_id, Hub};
+use crate::signin::{Login, Logout, SignInState, View};
 
 pub const API_PORT: u16 = 41112;
+/// Goes up when a client has to change.
+pub const API_VERSION: u32 = 2;
 /// Its own folder: never the one that holds the tailscale-vita config.
 pub const TOKEN_DIR: &str = "ux0:data/tailscale-vita-api";
 pub const TOKEN_PATH: &str = "ux0:data/tailscale-vita-api/token";
 
 const API_STACK: usize = 64 * 1024;
-const IO_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long `POST /forward` waits for the accept thread to bind the port.
+/// How long a request waits for the accept thread to bind a port.
 const BIND_WAIT: Duration = Duration::from_secs(3);
-const MAX_HEAD: usize = 4096;
-const MAX_BODY: usize = 1024;
-const MAX_HEADERS: usize = 24;
-
-/// The Vita on the tailnet, as `GET /node` reports it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Node {
-    pub up: bool,
-    pub ip: Option<Ipv4Addr>,
-    /// MagicDNS name without the trailing dot.
-    pub name: Option<String>,
-}
-
-/// Turns the `Name` control sends for our node into a MagicDNS name: drops
-/// the trailing dot, and gives `None` for a bare host name.
-pub fn magicdns_name(raw: &str) -> Option<String> {
-    let name = raw.trim().trim_end_matches('.');
-    (name.contains('.') && !name.starts_with('.')).then(|| name.to_string())
-}
+const PAGE_WAIT: Duration = Duration::from_secs(2);
+const LOGOUT_WAIT: Duration = Duration::from_secs(25);
 
 pub struct Api {
     pub token: String,
@@ -58,25 +45,22 @@ pub struct Api {
     /// the single-instance lock.
     pub reserved: Vec<u16>,
     pub registry: &'static Registry,
+    pub hub: &'static Hub,
+    pub signin: &'static SignInState,
     pub bind_wait: Duration,
-    pub node: fn() -> Node,
-}
-
-pub struct Request {
-    pub method: String,
-    pub path: String,
-    pub query: String,
-    pub bearer: Option<String>,
-    pub body: Vec<u8>,
+    pub now: fn() -> u64,
+    pub lan_ip: fn() -> Option<Ipv4Addr>,
+    /// Puts the setup page up.
+    pub start_page: fn(&'static Hub, &'static SignInState),
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Response {
     pub status: u16,
-    pub body: serde_json::Value,
+    pub body: Value,
 }
 
-fn reply(status: u16, body: serde_json::Value) -> Response {
+fn reply(status: u16, body: Value) -> Response {
     Response { status, body }
 }
 
@@ -102,7 +86,7 @@ fn token_matches(given: &str, want: &str) -> bool {
 
 /// Bind the API, write a fresh token and serve on a thread of its own. A
 /// failure leaves the API off and the forwarding running.
-pub fn start(reserved: Vec<u16>, registry: &'static Registry, node: fn() -> Node) -> bool {
+pub fn start(reserved: Vec<u16>, registry: &'static Registry, hub: &'static Hub, signin: &'static SignInState) -> bool {
     // An old token must not outlive the process that issued it.
     let _ = vita_fs::remove_file(Path::new(TOKEN_PATH));
     let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, API_PORT)) {
@@ -124,7 +108,17 @@ pub fn start(reserved: Vec<u16>, registry: &'static Registry, node: fn() -> Node
         error!(path = TOKEN_PATH, error = %e, "api.token.write_failed");
         return false;
     }
-    let api = Api { token, reserved, registry, bind_wait: BIND_WAIT, node };
+    let api = Api {
+        token,
+        reserved,
+        registry,
+        hub,
+        signin,
+        bind_wait: BIND_WAIT,
+        now: crate::uptime_ms,
+        lan_ip: crate::hub::lan_ip,
+        start_page: crate::page::start,
+    };
     match thread::Builder::new().name("api".into()).stack_size(API_STACK).spawn(move || serve(listener, api)) {
         Ok(_) => {
             info!(port = API_PORT, token_path = TOKEN_PATH, "api.listen");
@@ -139,131 +133,31 @@ pub fn start(reserved: Vec<u16>, registry: &'static Registry, node: fn() -> Node
 }
 
 pub fn serve(listener: TcpListener, api: Api) {
-    for conn in listener.incoming() {
-        match conn {
-            Ok(stream) => serve_one(stream, &api),
-            Err(e) => {
-                warn!(error = %e, "api.accept.error");
-                thread::sleep(Duration::from_millis(500));
-            }
-        }
-    }
+    http::serve(listener, "api-req", || false, move |stream| serve_one(stream, &api));
 }
 
 fn serve_one(mut stream: TcpStream, api: &Api) {
-    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
     let peer = stream.peer_addr().ok();
     let resp = match peer {
         // Bound to 127.0.0.1, so this holds already; checked again in case
         // the bind address ever changes.
-        Some(p) if p.ip().is_loopback() => match read_request(&mut stream) {
+        Some(p) if p.ip().is_loopback() => match http::read_request(&mut stream) {
             Ok(req) => {
                 let resp = handle(&req, api);
-                info!(peer = ?p, method = %req.method, path = %req.path, status = resp.status, "api.request");
+                // A screen polls GET /state every second.
+                if req.method != "GET" || resp.status >= 400 {
+                    info!(method = %req.method, path = %req.path, status = resp.status, "api.request");
+                }
                 resp
             }
-            Err(r) => r,
+            Err(Bad(status, text)) => error_reply(status, text),
         },
         _ => {
             warn!(peer = ?peer, "api.refused.not_loopback");
             error_reply(403, "loopback only")
         }
     };
-    let _ = write_response(&mut stream, &resp);
-}
-
-fn read_request(stream: &mut TcpStream) -> Result<Request, Response> {
-    let mut buf = Vec::with_capacity(512);
-    let mut chunk = [0u8; 512];
-    let head_len = loop {
-        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break i + 4;
-        }
-        if buf.len() > MAX_HEAD {
-            return Err(error_reply(431, "request head too large"));
-        }
-        match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => return Err(error_reply(400, "incomplete request")),
-            Ok(n) => buf.extend_from_slice(&chunk[..n]),
-        }
-    };
-    let (mut req, content_length) = parse_head(&buf[..head_len])?;
-    if content_length > MAX_BODY {
-        return Err(error_reply(413, "body too large"));
-    }
-    let mut body = buf[head_len..].to_vec();
-    while body.len() < content_length {
-        match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => return Err(error_reply(400, "incomplete body")),
-            Ok(n) => body.extend_from_slice(&chunk[..n]),
-        }
-    }
-    body.truncate(content_length);
-    req.body = body;
-    Ok(req)
-}
-
-fn parse_head(head: &[u8]) -> Result<(Request, usize), Response> {
-    let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
-    let mut r = httparse::Request::new(&mut headers);
-    match r.parse(head) {
-        Ok(httparse::Status::Complete(_)) => {}
-        _ => return Err(error_reply(400, "malformed request")),
-    }
-    let target = r.path.unwrap_or("/");
-    let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let mut bearer = None;
-    let mut content_length = 0usize;
-    for h in r.headers.iter() {
-        let value = std::str::from_utf8(h.value).unwrap_or("").trim();
-        if h.name.eq_ignore_ascii_case("authorization") {
-            let mut parts = value.splitn(2, ' ');
-            if parts.next().is_some_and(|s| s.eq_ignore_ascii_case("bearer")) {
-                bearer = parts.next().map(|t| t.trim().to_string());
-            }
-        } else if h.name.eq_ignore_ascii_case("content-length") {
-            content_length = value.parse().map_err(|_| error_reply(400, "bad Content-Length"))?;
-        }
-    }
-    let req = Request {
-        method: r.method.unwrap_or("").to_string(),
-        path: path.to_string(),
-        query: query.to_string(),
-        bearer,
-        body: Vec::new(),
-    };
-    Ok((req, content_length))
-}
-
-fn reason(status: u16) -> &'static str {
-    match status {
-        200 => "OK",
-        201 => "Created",
-        202 => "Accepted",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        409 => "Conflict",
-        413 => "Payload Too Large",
-        431 => "Request Header Fields Too Large",
-        _ => "Internal Server Error",
-    }
-}
-
-fn write_response(stream: &mut TcpStream, resp: &Response) -> std::io::Result<()> {
-    let body = resp.body.to_string();
-    let head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        resp.status,
-        reason(resp.status),
-        body.len()
-    );
-    stream.write_all(head.as_bytes())?;
-    stream.write_all(body.as_bytes())?;
-    stream.flush()
+    let _ = http::write_response(&mut stream, resp.status, "application/json", "", resp.body.to_string().as_bytes());
 }
 
 #[derive(Deserialize)]
@@ -271,17 +165,29 @@ struct ForwardBody {
     port: u16,
     #[serde(default = "default_kind")]
     kind: String,
+    #[serde(default)]
+    app: Option<String>,
 }
 
 fn default_kind() -> String {
     "ftp".into()
 }
 
-fn query_port(query: &str) -> Option<u16> {
-    query.split('&').find_map(|kv| kv.strip_prefix("port=")).and_then(|v| v.parse().ok())
+#[derive(Deserialize)]
+struct CompanionBody {
+    shared: bool,
 }
 
-fn entry_json(port: u16, state: &State) -> serde_json::Value {
+#[derive(Deserialize)]
+struct AppBody {
+    app: String,
+}
+
+fn query<'a>(query: &'a str, key: &str) -> Option<&'a str> {
+    query.split('&').find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
+}
+
+fn entry_json(port: u16, state: &State) -> Value {
     let mut v = json!({ "port": port, "kind": "ftp", "state": state.name() });
     if let State::Failed(e) = state {
         v["error"] = json!(e);
@@ -289,30 +195,131 @@ fn entry_json(port: u16, state: &State) -> serde_json::Value {
     v
 }
 
+fn users(api: &Api) -> Vec<String> {
+    let ftp: Vec<_> = api.registry.list().into_iter().map(|e| e.app).collect();
+    api.hub.users(&ftp)
+}
+
+fn tailnet(api: &Api) -> View {
+    api.signin.view((api.lan_ip)().is_some())
+}
+
+/// Wait until `is_done` or `timeout`.
+fn wait(timeout: Duration, is_done: impl Fn() -> bool) {
+    let deadline = Instant::now() + timeout;
+    while !is_done() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 pub fn handle(req: &Request, api: &Api) -> Response {
     let authorized = req.bearer.as_deref().is_some_and(|t| token_matches(t, &api.token));
     if !authorized {
         return error_reply(401, "missing or wrong token");
     }
+    let now = (api.now)();
     match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/node") => {
-            let n = (api.node)();
+        ("GET", "/state") => {
+            let t = tailnet(api);
+            let companion = api.hub.companion_json(now);
             reply(
                 200,
                 json!({
-                    "tailnet": if n.up { "up" } else { "down" },
-                    "ip": n.ip.map(|ip| ip.to_string()),
-                    "name": n.name,
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "api": API_VERSION,
+                    "tailnet": {
+                        "state": t.state,
+                        "ip": t.ip.map(|ip| ip.to_string()),
+                        "name": t.name,
+                        "login_url": t.login_url,
+                        "expired": t.expired,
+                        "error": t.error,
+                    },
+                    "companion": companion,
+                    "setup": api.hub.setup_json(now),
+                    "users": users(api),
+                }),
+            )
+        }
+        (_, "/state") => error_reply(405, "use GET"),
+        ("GET", "/node") => {
+            let t = tailnet(api);
+            reply(
+                200,
+                json!({
+                    "tailnet": if t.is_up() { "up" } else { "down" },
+                    "ip": t.ip.map(|ip| ip.to_string()),
+                    "name": t.name,
                 }),
             )
         }
         (_, "/node") => error_reply(405, "use GET"),
+        ("POST", "/login") => match api.signin.login() {
+            Login::Started => reply(202, json!({ "state": "signing_in" })),
+            Login::Already => reply(200, json!({ "state": tailnet(api).state })),
+        },
+        ("DELETE", "/login") => {
+            api.signin.cancel();
+            reply(200, json!({ "state": tailnet(api).state }))
+        }
+        (_, "/login") => error_reply(405, "use POST or DELETE"),
+        ("POST", "/logout") => match api.signin.logout((api.lan_ip)().is_some(), LOGOUT_WAIT) {
+            Logout::Done => {
+                api.hub.set_shared(false);
+                api.registry.clear();
+                reply(200, json!({ "state": "signed_out" }))
+            }
+            Logout::NotUp => error_reply(409, "the tailnet isn't up"),
+            Logout::Failed => error_reply(502, "Tailscale didn't confirm the sign-out"),
+        },
+        (_, "/logout") => error_reply(405, "use POST"),
+        ("PUT", "/companion") => share(req, api, now),
+        (_, "/companion") => error_reply(405, "use PUT"),
+        ("POST", "/setup") => {
+            if (api.lan_ip)().is_none() {
+                return error_reply(409, "no Wi-Fi");
+            }
+            api.hub.begin_setup(now);
+            (api.start_page)(api.hub, api.signin);
+            wait(PAGE_WAIT.min(api.bind_wait), || api.hub.page_url().is_some());
+            reply(200, api.hub.setup_json(now))
+        }
+        ("DELETE", "/setup") => {
+            api.hub.end_setup(now);
+            reply(200, api.hub.setup_json(now))
+        }
+        (_, "/setup") => error_reply(405, "use POST or DELETE"),
+        ("POST", "/setup/restart") => match api.hub.begin_restart(now) {
+            Ok(missing) if missing.is_empty() => reply(200, api.hub.setup_json(now)),
+            Ok(missing) => reply(409, json!({ "error": "VitaCompanion isn't ready", "missing": missing })),
+            Err(()) => error_reply(500, "the progress couldn't be saved"),
+        },
+        (_, "/setup/restart") => error_reply(405, "use POST"),
+        ("POST", "/app") => match serde_json::from_slice::<AppBody>(&req.body) {
+            Ok(b) if is_title_id(&b.app) => {
+                api.hub.add_app(&b.app);
+                reply(200, json!({ "users": users(api) }))
+            }
+            _ => error_reply(400, "body must be JSON like {\"app\":\"ABCD00001\"}"),
+        },
+        ("DELETE", "/app") => match query(&req.query, "app") {
+            None => error_reply(400, "need ?app=<title id>"),
+            Some(app) if api.hub.remove_app(app) => reply(200, json!({ "users": users(api) })),
+            Some(_) => error_reply(404, "no such app"),
+        },
+        (_, "/app") => error_reply(405, "use POST or DELETE"),
+        ("POST", "/stop") => {
+            let users = users(api);
+            api.hub.request_stop();
+            reply(200, json!({ "users": users }))
+        }
+        (_, "/stop") => error_reply(405, "use POST"),
         ("GET", "/forward") => {
             let list: Vec<_> = api.registry.list().iter().map(|e| entry_json(e.port, &e.state)).collect();
             reply(200, json!({ "forwards": list }))
         }
         ("POST", "/forward") => add_forward(req, api),
-        ("DELETE", "/forward") => match query_port(&req.query) {
+        ("DELETE", "/forward") => match query(&req.query, "port").and_then(|p| p.parse().ok()) {
             None => error_reply(400, "need ?port=<n>"),
             Some(port) if api.registry.remove(port) => reply(200, json!({ "port": port, "removed": true })),
             Some(_) => error_reply(404, "no such forward"),
@@ -320,6 +327,23 @@ pub fn handle(req: &Request, api: &Api) -> Response {
         (_, "/forward") => error_reply(405, "use GET, POST or DELETE"),
         _ => error_reply(404, "no such endpoint"),
     }
+}
+
+fn share(req: &Request, api: &Api, now: u64) -> Response {
+    let Ok(body) = serde_json::from_slice::<CompanionBody>(&req.body) else {
+        return error_reply(400, "body must be JSON like {\"shared\":true}");
+    };
+    if body.shared && !api.hub.probe(now).running {
+        return error_reply(409, "VitaCompanion isn't running");
+    }
+    if !api.hub.set_shared(body.shared) {
+        return error_reply(500, "the choice couldn't be saved");
+    }
+    api.registry.bump();
+    if body.shared && api.registry.has_session() {
+        wait(api.bind_wait, || api.hub.are_ports_settled());
+    }
+    reply(200, api.hub.companion_json(now))
 }
 
 fn add_forward(req: &Request, api: &Api) -> Response {
@@ -330,7 +354,10 @@ fn add_forward(req: &Request, api: &Api) -> Response {
     if body.kind != "ftp" {
         return error_reply(400, "kind must be \"ftp\"");
     }
-    let added = match api.registry.add(body.port, &api.reserved) {
+    if body.app.as_deref().is_some_and(|a| !is_title_id(a)) {
+        return error_reply(400, "app must be a title id");
+    }
+    let added = match api.registry.add(body.port, &api.reserved, body.app.as_deref()) {
         Ok(a) => a,
         Err(AddError::PortTooLow) => return error_reply(400, &format!("port must be {MIN_PORT} or higher")),
         Err(AddError::Reserved) => return error_reply(409, "port is in use by the listener"),
@@ -357,6 +384,9 @@ fn add_forward(req: &Request, api: &Api) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hub::tests::{fake_companion, places};
+    use crate::hub::Places;
+    use std::io::{Read, Write};
     use std::net::SocketAddr;
 
     /// An API on an ephemeral loopback port.
@@ -370,40 +400,110 @@ mod tests {
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     fn api() -> Api {
+        api_at(places(&format!("api-{:?}", thread::current().id())))
+    }
+
+    fn api_at(places: Places) -> Api {
+        let signin = Box::leak(Box::new(SignInState::new(&places.dir, false)));
+        let hub = Box::leak(Box::new(Hub::new(places, false, false)));
         Api {
             token: TOKEN.into(),
             reserved: vec![1337, 1338, 1339, API_PORT, 41338],
             registry: Box::leak(Box::new(Registry::new())),
             bind_wait: Duration::from_millis(20),
-            node: Node::default,
+            hub,
+            signin,
+            now: || 0,
+            lan_ip: || Some(Ipv4Addr::new(192, 0, 2, 7)),
+            start_page: |hub, _| hub.set_page_url(Some("http://192.0.2.7:8080".into())),
         }
     }
 
-    // Made-up values only: the repo is public.
-    fn node_up() -> Node {
-        Node { up: true, ip: Some(Ipv4Addr::new(100, 64, 0, 7)), name: Some("vita.example.ts.net".into()) }
+    fn call(api: &Api, method: &str, target: &str, body: &str) -> (u16, Value) {
+        let r = handle(&req(method, target, Some(TOKEN), body), api);
+        (r.status, r.body)
     }
 
     #[test]
-    fn node_reports_the_tailnet_state_and_address() {
-        let r = handle(&req("GET", "/node", Some(TOKEN), ""), &api());
-        assert_eq!(r, reply(200, json!({ "tailnet": "down", "ip": null, "name": null })));
-
-        let up = Api { node: node_up, ..api() };
-        let r = handle(&req("GET", "/node", Some(TOKEN), ""), &up);
-        assert_eq!(r, reply(200, json!({ "tailnet": "up", "ip": "100.64.0.7", "name": "vita.example.ts.net" })));
-
-        assert_eq!(handle(&req("POST", "/node", Some(TOKEN), ""), &up).status, 405);
+    fn a_new_vita_is_signed_out_and_uses_nothing() {
+        let api = api();
+        assert_eq!(
+            call(&api, "GET", "/state", ""),
+            (
+                200,
+                json!({
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "api": 2,
+                    "tailnet": { "state": "signed_out", "ip": null, "name": null, "login_url": null, "expired": false, "error": null },
+                    "companion": { "running": false, "version": null, "shared": false, "ports": "closed" },
+                    "setup": { "step": "none", "url": null, "files": "missing", "config": "missing" },
+                    "users": [],
+                })
+            )
+        );
+        assert_eq!(call(&api, "GET", "/node", "").1, json!({ "tailnet": "down", "ip": null, "name": null }));
+        assert_eq!(call(&api, "POST", "/node", "").0, 405);
+        assert_eq!(call(&api, "POST", "/state", "").0, 405);
     }
 
     #[test]
-    fn magicdns_names_lose_the_trailing_dot_and_bare_names_are_none() {
-        assert_eq!(magicdns_name("vita.example.ts.net.").as_deref(), Some("vita.example.ts.net"));
-        assert_eq!(magicdns_name("vita.example.ts.net").as_deref(), Some("vita.example.ts.net"));
-        assert_eq!(magicdns_name("vita"), None);
-        assert_eq!(magicdns_name("vita."), None);
-        assert_eq!(magicdns_name(""), None);
-        assert_eq!(magicdns_name("."), None);
+    fn sign_in_starts_and_is_cancelled() {
+        let api = api();
+        assert_eq!(call(&api, "POST", "/login", "").0, 202);
+        assert_eq!(call(&api, "GET", "/state", "").1["tailnet"]["state"], "signing_in");
+        assert_eq!(call(&api, "POST", "/login", "").0, 202);
+        assert_eq!(call(&api, "DELETE", "/login", "").1["state"], "signed_out");
+        assert_eq!(call(&api, "POST", "/logout", "").0, 409, "signing out needs the tailnet");
+    }
+
+    #[test]
+    fn sharing_needs_a_running_companion_to_turn_on() {
+        let api = api();
+        assert_eq!(call(&api, "PUT", "/companion", r#"{"shared":true}"#).0, 409);
+        assert_eq!(call(&api, "PUT", "/companion", "{}").0, 400);
+        assert_eq!(call(&api, "PUT", "/companion", r#"{"shared":false}"#).0, 200);
+
+        let api = api_at(Places { companion: fake_companion(), ..places("api-share") });
+        let before = api.registry.generation();
+        let (status, body) = call(&api, "PUT", "/companion", r#"{"shared":true}"#);
+        assert_eq!(status, 200);
+        assert_eq!(body, json!({ "running": true, "version": "1.08", "shared": true, "ports": "waiting" }));
+        assert!(api.registry.generation() > before, "the accept thread is told");
+        assert_eq!(call(&api, "GET", "/state", "").1["users"], json!(["companion"]));
+    }
+
+    #[test]
+    fn setup_runs_from_the_guide_to_the_restart() {
+        let p = places("api-setup");
+        let tai = p.ur0_tai.clone();
+        let api = api_at(p);
+        let (status, body) = call(&api, "POST", "/setup", "");
+        assert_eq!((status, &body["step"], &body["url"]), (200, &json!("guide"), &json!("http://192.0.2.7:8080")));
+        assert_eq!(call(&api, "POST", "/setup/restart", "").1["missing"], json!(["files", "config"]));
+        std::fs::write(tai.join("vitacompanion.suprx"), b"u").unwrap();
+        std::fs::write(tai.join("vitacompanion_kernel.skprx"), b"k").unwrap();
+        let config = "*KERNEL\nur0:tai/vitacompanion_kernel.skprx\n*main\nur0:tai/vitacompanion.suprx\n";
+        std::fs::write(tai.join("config.txt"), config).unwrap();
+        let api = Api { now: || 5_000, ..api };
+        assert_eq!(call(&api, "POST", "/setup/restart", "").1["step"], "restarting");
+        assert_eq!(call(&api, "DELETE", "/setup", "").1["step"], "none");
+        assert_eq!(call(&api, "GET", "/state", "").1["users"], json!([]));
+        let offline = Api { lan_ip: || None, ..api };
+        assert_eq!(call(&offline, "POST", "/setup", "").0, 409);
+    }
+
+    #[test]
+    fn apps_are_counted_and_stop_names_them() {
+        let api = api();
+        assert_eq!(call(&api, "POST", "/app", r#"{"app":"TVIT00013"}"#).1, json!({ "users": ["app:TVIT00013"] }));
+        assert_eq!(call(&api, "POST", "/app", r#"{"app":"../../x"}"#).0, 400);
+        assert_eq!(call(&api, "POST", "/forward", r#"{"port":2121,"app":"nope"}"#).0, 400);
+        assert_eq!(call(&api, "POST", "/forward", r#"{"port":2121,"app":"VDST00001"}"#).0, 202);
+        assert!(!api.hub.should_exit(true, 0));
+        assert_eq!(call(&api, "POST", "/stop", "").1, json!({ "users": ["ftp:VDST00001", "app:TVIT00013"] }));
+        assert!(api.hub.should_exit(true, 0));
+        assert_eq!(call(&api, "DELETE", "/app?app=TVIT00013", "").0, 200);
+        assert_eq!(call(&api, "DELETE", "/app?app=TVIT00013", "").0, 404);
     }
 
     fn req(method: &str, target: &str, bearer: Option<&str>, body: &str) -> Request {
@@ -414,6 +514,7 @@ mod tests {
             query: query.into(),
             bearer: bearer.map(Into::into),
             body: body.as_bytes().to_vec(),
+            ..Request::default()
         }
     }
 
@@ -434,7 +535,18 @@ mod tests {
             ("GET", "/forward"),
             ("POST", "/forward"),
             ("DELETE", "/forward?port=2121"),
+            ("GET", "/state"),
+            ("POST", "/login"),
+            ("DELETE", "/login"),
             ("POST", "/logout"),
+            ("PUT", "/companion"),
+            ("POST", "/setup"),
+            ("POST", "/setup/restart"),
+            ("DELETE", "/setup"),
+            ("POST", "/app"),
+            ("DELETE", "/app?app=TVIT00013"),
+            ("POST", "/stop"),
+            ("GET", "/no-such-endpoint"),
         ] {
             assert_eq!(handle(&req(m, p, None, ""), &api).status, 401, "{m} {p} without a token");
             assert_eq!(handle(&req(m, p, Some("nope"), ""), &api).status, 401, "{m} {p} with a wrong token");
@@ -445,9 +557,9 @@ mod tests {
     }
 
     #[test]
-    fn logout_and_the_upstream_paths_are_gone() {
+    fn the_upstream_paths_are_gone() {
         let api = api();
-        for p in ["/logout", "/localapi/v0/logout", "/localapi/v0/down", "/localapi/v0/status"] {
+        for p in ["/localapi/v0/logout", "/localapi/v0/down", "/localapi/v0/status"] {
             assert_eq!(handle(&req("POST", p, Some(TOKEN), ""), &api).status, 404, "{p}");
         }
     }

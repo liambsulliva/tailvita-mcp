@@ -42,6 +42,8 @@ impl State {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub port: u16,
+    /// The app that asked for it, if it said so.
+    pub app: Option<String>,
     pub state: State,
 }
 
@@ -88,7 +90,7 @@ impl Registry {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn add(&self, port: u16, reserved: &[u16]) -> Result<Added, AddError> {
+    pub fn add(&self, port: u16, reserved: &[u16], app: Option<&str>) -> Result<Added, AddError> {
         if port < MIN_PORT {
             return Err(AddError::PortTooLow);
         }
@@ -97,6 +99,9 @@ impl Registry {
         }
         let mut g = self.lock();
         if let Some(e) = g.entries.iter_mut().find(|e| e.port == port) {
+            if app.is_some() {
+                e.app = app.map(Into::into);
+            }
             if !matches!(e.state, State::Failed(_)) {
                 return Ok(Added::Existing);
             }
@@ -107,20 +112,42 @@ impl Registry {
         if g.entries.len() >= MAX_FORWARDS {
             return Err(AddError::Full);
         }
-        g.entries.push(Entry { port, state: State::Pending });
+        g.entries.push(Entry { port, app: app.map(Into::into), state: State::Pending });
         g.generation += 1;
         Ok(Added::New)
     }
 
     pub fn remove(&self, port: u16) -> bool {
+        self.retain(|e| e.port != port)
+    }
+
+    /// Remove every forward of `app`, which has closed.
+    pub fn remove_app(&self, app: &str) -> bool {
+        self.retain(|e| e.app.as_deref() != Some(app))
+    }
+
+    pub fn clear(&self) {
+        self.retain(|_| false);
+    }
+
+    fn retain(&self, keep: impl Fn(&Entry) -> bool) -> bool {
         let mut g = self.lock();
         let before = g.entries.len();
-        g.entries.retain(|e| e.port != port);
+        g.entries.retain(keep);
         let removed = g.entries.len() != before;
         if removed {
             g.generation += 1;
         }
         removed
+    }
+
+    /// Have the accept thread look at its listeners again.
+    pub fn bump(&self) {
+        self.lock().generation += 1;
+    }
+
+    pub fn has_session(&self) -> bool {
+        self.lock().session
     }
 
     pub fn list(&self) -> Vec<Entry> {
@@ -192,12 +219,12 @@ mod tests {
     #[test]
     fn add_checks_the_port_and_the_limit() {
         let r = Registry::new();
-        assert_eq!(r.add(21, &[]), Err(AddError::PortTooLow));
-        assert_eq!(r.add(1337, &[1337, 1338]), Err(AddError::Reserved));
-        assert_eq!(r.add(2121, &[]), Ok(Added::New));
-        assert_eq!(r.add(2121, &[]), Ok(Added::Existing));
-        assert_eq!(r.add(2122, &[]), Ok(Added::New));
-        assert_eq!(r.add(2123, &[]), Err(AddError::Full));
+        assert_eq!(r.add(21, &[], None), Err(AddError::PortTooLow));
+        assert_eq!(r.add(1337, &[1337, 1338], None), Err(AddError::Reserved));
+        assert_eq!(r.add(2121, &[], None), Ok(Added::New));
+        assert_eq!(r.add(2121, &[], None), Ok(Added::Existing));
+        assert_eq!(r.add(2122, &[], None), Ok(Added::New));
+        assert_eq!(r.add(2123, &[], None), Err(AddError::Full));
         assert_eq!(r.list().iter().map(|e| e.port).collect::<Vec<_>>(), [2121, 2122]);
     }
 
@@ -205,12 +232,12 @@ mod tests {
     fn changes_bump_the_generation_and_state_updates_do_not() {
         let r = Registry::new();
         let g0 = r.generation();
-        r.add(2121, &[]).unwrap();
+        r.add(2121, &[], None).unwrap();
         let g1 = r.generation();
         assert!(g1 > g0);
         r.set_state(2121, State::Listening);
         assert_eq!(r.generation(), g1);
-        r.add(2121, &[]).unwrap();
+        r.add(2121, &[], None).unwrap();
         assert_eq!(r.generation(), g1, "asking again for a live forward changes nothing");
         assert!(r.remove(2121));
         assert!(r.generation() > g1);
@@ -220,10 +247,10 @@ mod tests {
     #[test]
     fn a_failed_forward_is_retried_when_asked_for_again() {
         let r = Registry::new();
-        r.add(2121, &[]).unwrap();
+        r.add(2121, &[], None).unwrap();
         r.set_state(2121, State::Failed("in use".into()));
         let g = r.generation();
-        assert_eq!(r.add(2121, &[]), Ok(Added::Retried));
+        assert_eq!(r.add(2121, &[], None), Ok(Added::Retried));
         assert_eq!(r.list()[0].state, State::Pending);
         assert!(r.generation() > g);
     }
@@ -232,7 +259,7 @@ mod tests {
     fn wait_settled_returns_the_state_the_accept_thread_sets() {
         let r: &'static Registry = Box::leak(Box::new(Registry::new()));
         r.session_started();
-        r.add(2121, &[]).unwrap();
+        r.add(2121, &[], None).unwrap();
         assert_eq!(r.wait_settled(2121, Duration::ZERO), Some(State::Pending));
         let t = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(50));
@@ -244,9 +271,23 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_apps_forwards_go_and_the_others_stay() {
+        let r = Registry::new();
+        r.add(2121, &[], None).unwrap();
+        r.add(2122, &[], Some("VDST00001")).unwrap();
+        assert!(!r.remove_app("VDST00002"));
+        assert!(r.remove_app("VDST00001"));
+        assert_eq!(r.list().iter().map(|e| e.port).collect::<Vec<_>>(), [2121]);
+        // An app may name itself when it asks again.
+        r.add(2121, &[], Some("VDST00001")).unwrap();
+        r.add(2121, &[], None).unwrap();
+        assert!(r.remove_app("VDST00001"));
+    }
+
+    #[test]
     fn a_new_session_sets_every_forward_back_to_pending() {
         let r = Registry::new();
-        r.add(2121, &[]).unwrap();
+        r.add(2121, &[], None).unwrap();
         r.set_state(2121, State::Listening);
         let g = r.generation();
         r.session_started();
@@ -257,7 +298,7 @@ mod tests {
     #[test]
     fn with_no_session_up_a_forward_does_not_wait_for_a_bind() {
         let r = Registry::new();
-        r.add(2121, &[]).unwrap();
+        r.add(2121, &[], None).unwrap();
         let t = Instant::now();
         assert_eq!(r.wait_settled(2121, Duration::from_secs(5)), Some(State::Pending));
         assert!(t.elapsed() < Duration::from_secs(1));

@@ -3,12 +3,14 @@
 //! The listener reuses the node identity that the tailscale-vita demo
 //! (TVIT00010) registered. It reads the demo's config for `control_url`,
 //! the optional control key pin and the auth key, then applies its own
-//! overrides. The auth key stays in memory and is never logged or written
+//! overrides. Without that config it uses Tailscale's own server and no key. The auth key stays in memory and is never logged or written
 //! anywhere by this crate.
 
 use std::path::Path;
 
 use serde::Deserialize;
+
+use crate::hub::{COMMAND_PORT, FTP_PORT};
 
 /// Our own config file. sceIo writes only persist with the `ux0:data/...`
 /// form (see vita-log's notes), so use it for the file we create.
@@ -90,7 +92,7 @@ pub struct ListenerConfig {
     #[serde(default = "default_max_data_conns")]
     pub max_data_conns: usize,
     /// Screenshot port of the background service (0 turns it off). The app
-    /// build ignores it.
+    /// build ignores it. On in configs from before 1.0.0, off in new ones.
     #[serde(default = "default_capture_port")]
     #[cfg_attr(not(feature = "daemon"), allow(dead_code))]
     pub capture_port: u16,
@@ -119,21 +121,20 @@ data_idle_timeout_secs = 60
 max_data_conns         = 2
 
 # Background service only: screenshots as JPEG on this port, on the LAN and
-# the tailnet. 0 turns it off.
-capture_port = 1339
+# the tailnet. 0 turns it off. Turning it on also needs the no-capture file
+# next to this one deleted, and a restart of the Vita.
+capture_port = 0
 
-# Each [[forward]] maps a tailnet port to 127.0.0.1:<target>. listen_pool
-# (optional, 1-4, at most max_conns, default max_conns) is how many
-# connections can arrive at once; each costs 32 KiB.
-[[forward]]
-port      = 1337
-kind      = "ftp"
-max_conns = 2
-
-[[forward]]
-port      = 1338
-kind      = "tcp"
-max_conns = 4
+# VitaCompanion's ports 1337 and 1338 have a switch in the app. To open other
+# ports, replace this line with [[forward]] entries. Each maps a tailnet port
+# to 127.0.0.1:<target>, for example:
+#   [[forward]]
+#   port      = 8000
+#   kind      = "tcp"   # or "ftp"
+#   max_conns = 2
+# listen_pool (optional, 1-4, at most max_conns, default max_conns) is how
+# many connections can arrive at once; each costs 32 KiB.
+forward = []
 "#;
 
 #[derive(Debug)]
@@ -172,6 +173,8 @@ impl ListenerConfig {
             Ok(s) => Ok((Self::parse(&s)?, false)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let _ = vita_fs::create_dir_all(Path::new(CONFIG_DIR));
+                // The launcher loads the screenshot helper unless this exists.
+                let _ = vita_fs::write(&Path::new(CONFIG_DIR).join("no-capture"), b"");
                 vita_fs::write(Path::new(CONFIG_PATH), TEMPLATE.as_bytes())
                     .map_err(|e| LoadError::Io(CONFIG_PATH.into(), e))?;
                 Ok((Self::parse(TEMPLATE)?, true))
@@ -181,9 +184,6 @@ impl ListenerConfig {
     }
 
     fn validate(&self) -> Result<(), LoadError> {
-        if self.forwards.is_empty() {
-            return Err(LoadError::Invalid("no [[forward]] entries".into()));
-        }
         for (i, f) in self.forwards.iter().enumerate() {
             if f.port == 0 || f.target_port() == 0 {
                 return Err(LoadError::Invalid(format!("forward {i}: port must be non-zero")));
@@ -213,12 +213,34 @@ impl ListenerConfig {
     /// Does not write a template there if it is missing: the demo owns it.
     pub fn runtime_config(&self) -> Result<tailscale_vita::Config, LoadError> {
         let path = self.tailscale_config.clone();
-        let text = vita_fs::read_to_string(Path::new(&path))
-            .map_err(|e| LoadError::Io(path.clone(), e))?;
+        let text = match vita_fs::read_to_string(Path::new(&path)) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => DEFAULT_TAILSCALE.into(),
+            Err(e) => return Err(LoadError::Io(path, e)),
+        };
         let mut rc: tailscale_vita::Config =
             toml::from_str(&text).map_err(|e| LoadError::Parse(path, e))?;
         self.apply(&mut rc);
         Ok(rc)
+    }
+
+    /// The two VitaCompanion ports: as configured, or with the defaults.
+    pub fn companion_forwards(&self) -> Vec<Forward> {
+        default_forwards()
+            .into_iter()
+            .map(|d| self.forwards.iter().find(|f| f.port == d.port).cloned().unwrap_or(d))
+            .collect()
+    }
+
+    /// Everything in config.toml except the VitaCompanion ports.
+    pub fn own_forwards(&self) -> Vec<Forward> {
+        self.forwards.iter().filter(|f| !is_companion_port(f.port)).cloned().collect()
+    }
+
+    /// Whether this config opened VitaCompanion's ports before there was a
+    /// switch for them.
+    pub fn forwards_companion(&self) -> bool {
+        [FTP_PORT, COMMAND_PORT].iter().all(|p| self.forwards.iter().any(|f| f.port == *p))
     }
 
     fn apply(&self, rc: &mut tailscale_vita::Config) {
@@ -244,6 +266,13 @@ impl ListenerConfig {
             rc.egress_probe.enabled = false;
         }
     }
+}
+
+/// Used when the tailscale-vita demo never ran: sign in with a link.
+const DEFAULT_TAILSCALE: &str = "control_url = \"https://controlplane.tailscale.com\"\nauth_key = \"\"\n";
+
+pub fn is_companion_port(port: u16) -> bool {
+    port == FTP_PORT || port == COMMAND_PORT
 }
 
 fn default_kind() -> ForwardKind {
@@ -291,23 +320,27 @@ mod tests {
     #[test]
     fn template_parses_to_defaults() {
         let c = ListenerConfig::parse(TEMPLATE).unwrap();
-        assert_eq!(c.forwards.len(), 2);
-        assert_eq!(c.forwards[0].port, 1337);
-        assert_eq!(c.forwards[0].kind, ForwardKind::Ftp);
-        assert_eq!(c.forwards[0].max_conns, 2);
-        assert_eq!(c.forwards[1].target_port(), 1338);
-        assert_eq!(c.forwards[1].max_conns, 4);
-        assert_eq!(c.forwards[0].listen_pool(), 2);
-        assert_eq!(c.forwards[1].listen_pool(), 4);
+        assert!(c.forwards.is_empty() && !c.forwards_companion(), "a new install shares nothing");
+        assert_eq!(c.capture_port, 0);
+        let companion = c.companion_forwards();
+        assert_eq!((companion[0].port, companion[0].kind, companion[0].listen_pool()), (1337, ForwardKind::Ftp, 2));
+        assert_eq!((companion[1].port, companion[1].kind, companion[1].listen_pool()), (1338, ForwardKind::Tcp, 4));
         assert_eq!(c.state_dir, "ux0:/data/tailscale-vita");
         assert!(c.keep_awake);
         assert!(!c.keep_tailscale_services);
     }
 
     #[test]
-    fn empty_file_uses_defaults() {
+    fn a_config_from_before_the_switch_keeps_its_ports() {
         let c = ListenerConfig::parse("").unwrap();
-        assert_eq!(c.forwards.len(), 2);
+        assert!(c.forwards_companion());
+        assert!(c.own_forwards().is_empty());
+        assert_eq!(c.capture_port, 1339);
+        let c = ListenerConfig::parse("[[forward]]\nport = 1338\nmax_conns = 1\n[[forward]]\nport = 8000\n").unwrap();
+        assert!(!c.forwards_companion());
+        assert_eq!(c.companion_forwards()[1].max_conns, 1, "configured limits still count");
+        assert_eq!(c.own_forwards().iter().map(|f| f.port).collect::<Vec<_>>(), [8000]);
+        let c = ListenerConfig::parse("").unwrap();
         assert_eq!(c.idle_timeout_secs, 300);
     }
 
@@ -337,6 +370,14 @@ mod tests {
         assert!(!rc.ftp.enabled);
         assert!(rc.tailnet.want_running);
         assert_eq!(rc.localapi_port, None, "upstream's unauthenticated LocalAPI stays off");
+    }
+
+    #[test]
+    fn no_tailscale_config_means_a_sign_in_by_link() {
+        let rc: tailscale_vita::Config = toml::from_str(DEFAULT_TAILSCALE).unwrap();
+        assert!(rc.auth_key.is_empty());
+        assert_eq!(rc.hostname, "vita");
+        assert!(!rc.ftp.enabled && !rc.taildrop.enabled);
     }
 
     #[test]
