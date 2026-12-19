@@ -106,7 +106,13 @@ int encoder_open(struct encoder *encoder, int width, int height, int rate, int b
     encoder->width = width;
     encoder->height = height;
     encoder->step = "load";
-    result = sceSysmoduleLoadModule(SCE_SYSMODULE_AVCDEC);
+    // the system refuses the first one to safe apps, and the second brings the same encoder along
+    encoder->module = SCE_SYSMODULE_AVCDEC;
+    result = sceSysmoduleLoadModule(encoder->module);
+    if (result < 0) {
+        encoder->module = SCE_SYSMODULE_MP4_RECORDER;
+        result = sceSysmoduleLoadModule(encoder->module);
+    }
     if (result < 0)
         return result;
     encoder->has_module = 1;
@@ -249,6 +255,6 @@ void encoder_close(struct encoder *encoder)
     if (encoder->units_block > 0)
         sceKernelFreeMemBlock(encoder->units_block);
     if (encoder->has_module)
-        sceSysmoduleUnloadModule(SCE_SYSMODULE_AVCDEC);
+        sceSysmoduleUnloadModule(encoder->module);
     sceClibMemset(encoder, 0, sizeof *encoder);
 }

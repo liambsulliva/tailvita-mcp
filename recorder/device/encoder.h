@@ -27,6 +27,7 @@ struct encoder {
     SceUID units_block;
     int width;
     int height;
+    int module;
     int has_module;
     int has_library;
     int has_encoder;

@@ -59,6 +59,7 @@ The encoder sets the limit. A picture has to be coded before the next one arrive
 - **Sync.** Over the 10.5 minutes, beeps stayed within 0.3 ms of a fixed offset from the app's own log. The converter assumes a buffer starts to play at most 22 ms after the app hands it over. That figure comes from Ghost Trick, so the true offset in another app may differ.
 - **Card stalls.** The 4 MB buffer holds about 15 seconds. The longest write in the test took 0.32 seconds, in an app that loads nothing itself.
 - **Sleep and the home screen.** The recorder is written to reopen its file after the Vita sleeps, and counts a visit to the home screen as a pause. Neither has been tested.
+- **App rights.** Tested in an unsafe app with 0, 29, 77 and 109 MB of extra memory, and in a safe one with 109 MB. The system refuses the plain encoder library to a safe app, so the recorder loads the MP4 recorder library there.
 - **Late sound modules.** Sound from a module that the app loads after `recorder_app.suprx` is not recorded.
 - **Commercial games.** They don't load the module, so they can't be recorded.
 
