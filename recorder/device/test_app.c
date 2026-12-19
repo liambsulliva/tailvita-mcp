@@ -150,12 +150,16 @@ static void draw_test_pattern(int seconds, int refreshes)
         sceKernelStartThread(thread, sizeof arguments[which], &arguments[which]);
     }
 
+    draw(buffers, scene, 0);
+    sceDisplayWaitVblankStart();
     uint16_t last_refresh = sceDisplayGetVcount();
     for (int number = 0; sceKernelGetProcessTimeWide() < end; number++) {
         uint32_t *pixels = buffers + number % BUFFERS * WIDTH * HEIGHT;
         SceDisplayFrameBuf shown = { sizeof shown, pixels, WIDTH, SCE_DISPLAY_PIXELFORMAT_A8B8G8R8, WIDTH, HEIGHT };
-        draw(pixels, scene, number);
+        // a game hands over its next picture at any moment, often right after a refresh starts
+        sceKernelDelayThread(rand() % 4 * 500);
         sceDisplaySetFrameBuf(&shown, SCE_DISPLAY_SETBUF_NEXTFRAME);
+        draw(buffers + (number + 1) % BUFFERS * WIDTH * HEIGHT, scene, number + 1);
         sceDisplayWaitVblankStart();
         uint64_t now = sceKernelGetProcessTimeWide();
         for (int waited = 1; waited < refreshes; waited++)

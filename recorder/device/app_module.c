@@ -34,6 +34,8 @@
 #define CONTROL_PRIORITY 160
 #define NID_AUDIO_OUTPUT 0x02DB3F5F
 #define NID_AUDIO_VOLUME 0x64167F11
+#define NID_SET_FRAME_BUFFER 0x7A410B64
+#define FLIPS 16 // a power of two
 
 struct picture {
     uint64_t time_us;
@@ -41,6 +43,12 @@ struct picture {
     uint32_t number;
     uint16_t flags;
     uint8_t slot;
+};
+
+// a picture the app handed over, which the screen shows from the refresh after "refresh"
+struct flip {
+    SceDisplayFrameBuf shown;
+    uint16_t refresh;
 };
 
 struct audio_port {
@@ -51,8 +59,8 @@ struct audio_port {
 
 // each counter has one thread that writes it
 static volatile struct {
-    uint32_t pictures, repeats, encoded, skipped;
-    uint32_t missed_refreshes, pauses, no_slot, convert_failed, encode_failed, torn;
+    uint32_t pictures, repeats, encoded, skipped, flips, replaced;
+    uint32_t missed_refreshes, pauses, lost_flips, no_slot, convert_failed, encode_failed, torn;
     uint32_t audio_blocks, audio_unknown, write_errors;
     uint32_t convert_us, convert_peak_us, encode_us, encode_peak_us, write_peak_us;
     uint32_t waiting_peak, last_error;
@@ -63,6 +71,8 @@ static struct pack_ring ring;
 static struct audio_port audio_ports[AUDIO_PORTS];
 static struct picture queue[ENCODER_PICTURES];
 static volatile uint32_t queue_head, queue_tail;
+static struct flip flips[FLIPS];
+static volatile uint32_t flip_head, flip_tail;
 static volatile int slot_busy[ENCODER_PICTURES];
 static volatile int recording;   // the screen thread runs while set
 static volatile int taking_sound; // the hooks add records while set
@@ -92,12 +102,14 @@ static void put_text(int type, const char *payload)
 static int describe(char *out, int size, const char *state)
 {
     return sceClibSnprintf(out, size,
-                           "state=%s\npictures=%u\nrepeats=%u\nencoded=%u\nskipped=%u\nmissed_refreshes=%u\n"
+                           "state=%s\nflips=%u\nreplaced=%u\nlost_flips=%u\npictures=%u\nrepeats=%u\n"
+                           "encoded=%u\nskipped=%u\nmissed_refreshes=%u\n"
                            "pauses=%u\nno_slot=%u\nconvert_failed=%u\nencode_failed=%u\ntorn=%u\nrefused_records=%u\n"
                            "write_errors=%u\naudio_blocks=%u\naudio_unknown=%u\nconvert_us=%u\nconvert_peak_us=%u\n"
                            "encode_us=%u\nencode_peak_us=%u\nwrite_peak_us=%u\nwaiting_peak=%u\nring_peak=%u\n"
                            "parts=%u\nwritten=%llu\nlast_error=%08X\nrecorded_us=%llu\n",
-                           state, counters.pictures, counters.repeats, counters.encoded, counters.skipped,
+                           state, counters.flips, counters.replaced, counters.lost_flips, counters.pictures, counters.repeats,
+                           counters.encoded, counters.skipped,
                            counters.missed_refreshes, counters.pauses, counters.no_slot, counters.convert_failed,
                            counters.encode_failed, counters.torn, ring.refused, counters.write_errors,
                            counters.audio_blocks, counters.audio_unknown, counters.convert_us,
@@ -190,35 +202,59 @@ static int on_volume(tai_hook_ref_t original, int port, int channels, int *volum
     return result;
 }
 
-static tai_hook_ref_t output_refs[HOOKS], volume_refs[HOOKS];
-#define HOOK_PAIR(n)                                                                                                   \
+// the picture hook
+
+static int on_flip(tai_hook_ref_t original, const SceDisplayFrameBuf *shown, int sync)
+{
+    uint16_t refresh = sceDisplayGetVcount();
+    int result = TAI_CONTINUE(int, original, shown, sync);
+
+    if (!recording || result < 0 || !shown || !shown->base)
+        return result;
+    counters.flips++;
+    if (flip_head - flip_tail >= FLIPS) {
+        counters.lost_flips++;
+        return result;
+    }
+    // an immediate change shows in this refresh already
+    flips[flip_head % FLIPS] = (struct flip){ *shown, sync == SCE_DISPLAY_SETBUF_NEXTFRAME ? refresh : refresh - 1 };
+    __sync_synchronize();
+    flip_head++;
+    return result;
+}
+
+static tai_hook_ref_t output_refs[HOOKS], volume_refs[HOOKS], flip_refs[HOOKS];
+#define HOOKS_OF(n)                                                                                                    \
     static int output_##n(int port, const void *samples) { return on_output(output_refs[n], port, samples); }          \
     static int volume_##n(int port, int channels, int *volume)                                                         \
     {                                                                                                                  \
         return on_volume(volume_refs[n], port, channels, volume);                                                      \
-    }
-HOOK_PAIR(0)
-HOOK_PAIR(1)
-HOOK_PAIR(2)
-HOOK_PAIR(3)
-HOOK_PAIR(4)
-HOOK_PAIR(5)
-HOOK_PAIR(6)
-HOOK_PAIR(7)
+    }                                                                                                                  \
+    static int flip_##n(const SceDisplayFrameBuf *shown, int sync) { return on_flip(flip_refs[n], shown, sync); }
+HOOKS_OF(0)
+HOOKS_OF(1)
+HOOKS_OF(2)
+HOOKS_OF(3)
+HOOKS_OF(4)
+HOOKS_OF(5)
+HOOKS_OF(6)
+HOOKS_OF(7)
 static const void *const output_hooks[HOOKS] = { output_0, output_1, output_2, output_3,
                                                  output_4, output_5, output_6, output_7 };
 static const void *const volume_hooks[HOOKS] = { volume_0, volume_1, volume_2, volume_3,
                                                  volume_4, volume_5, volume_6, volume_7 };
+static const void *const flip_hooks[HOOKS] = { flip_0, flip_1, flip_2, flip_3, flip_4, flip_5, flip_6, flip_7 };
 
-//* hooks the two calls in every module of the app that imports them, and returns how many play sound
-static int install_hooks(void)
+//* hooks the three calls in every module of the app that imports them, and says how many did
+static void install_hooks(void)
 {
     static SceUID modules[128];
     SceSize count = 128;
-    int outputs = 0, volumes = 0;
+    int outputs = 0, volumes = 0, screens = 0;
+    char line[64];
 
     if (sceKernelGetModuleList(0xFF, modules, &count) < 0)
-        return 0;
+        return;
     for (SceSize at = 0; at < count; at++) {
         SceKernelModuleInfo info;
         sceClibMemset(&info, 0, sizeof info);
@@ -232,8 +268,12 @@ static int install_hooks(void)
         if (volumes < HOOKS && taiHookFunctionImport(&volume_refs[volumes], info.module_name, TAI_ANY_LIBRARY,
                                                      NID_AUDIO_VOLUME, volume_hooks[volumes]) >= 0)
             volumes++;
+        if (screens < HOOKS && taiHookFunctionImport(&flip_refs[screens], info.module_name, TAI_ANY_LIBRARY,
+                                                     NID_SET_FRAME_BUFFER, flip_hooks[screens]) >= 0)
+            screens++;
     }
-    return outputs;
+    sceClibSnprintf(line, sizeof line, "app: loaded, %d modules draw and %d play sound\n", screens, outputs);
+    write_text(LOG_PATH, SCE_O_APPEND, line);
 }
 
 // the picture threads
@@ -246,9 +286,13 @@ static int free_slot(void)
     return -1;
 }
 
+static int has_shown(const struct flip *flip, uint16_t refresh)
+{
+    return (int16_t)(refresh - flip->refresh) > 0;
+}
+
 static void capture(const SceDisplayFrameBuf *shown, struct picture *picture)
 {
-    SceDisplayFrameBuf after = { .size = sizeof after };
     int slot = free_slot();
     uint64_t before = sceKernelGetProcessTimeWide();
 
@@ -266,7 +310,8 @@ static void capture(const SceDisplayFrameBuf *shown, struct picture *picture)
     counters.convert_us = running_average(counters.convert_us, took);
     if (took > counters.convert_peak_us)
         counters.convert_peak_us = took;
-    if (sceDisplayGetFrameBuf(&after, SCE_DISPLAY_SETBUF_IMMEDIATE) >= 0 && after.base != shown->base)
+    // once the next picture is on screen, the app may draw over this one
+    if (flip_tail != flip_head && has_shown(&flips[flip_tail % FLIPS], sceDisplayGetVcount()))
         counters.torn++;
 
     slot_busy[slot] = 1;
@@ -282,9 +327,31 @@ static void capture(const SceDisplayFrameBuf *shown, struct picture *picture)
     sceKernelSignalSema(queue_signal, 1);
 }
 
+//* takes the picture that is on screen now out of the flips, or returns 0 when no new one is
+static int take_flip(uint16_t refresh, SceDisplayFrameBuf *shown)
+{
+    uint16_t shown_since = 0;
+    int is_new = 0;
+
+    while (flip_tail != flip_head && has_shown(&flips[flip_tail % FLIPS], refresh)) {
+        const struct flip *flip = &flips[flip_tail % FLIPS];
+        // two in one refresh means that the screen never showed the first
+        if (is_new && flip->refresh == shown_since)
+            counters.replaced++;
+        else if (is_new)
+            counters.lost_flips++;
+        *shown = flip->shown;
+        shown_since = flip->refresh;
+        is_new = 1;
+        __sync_synchronize();
+        flip_tail++;
+    }
+    return is_new;
+}
+
 static int screen_thread(SceSize size, void *arguments)
 {
-    const void *last_base = NULL;
+    SceDisplayFrameBuf shown = { .size = sizeof shown };
     uint64_t last_time = 0;
     uint32_t refresh = 0, last_refresh = 0;
     int waiting = 0;
@@ -293,7 +360,6 @@ static int screen_thread(SceSize size, void *arguments)
     sceDisplayWaitVblankStart();
     uint16_t last_count = sceDisplayGetVcount();
     while (recording) {
-        SceDisplayFrameBuf shown = { .size = sizeof shown };
         sceDisplayWaitVblankStart();
         uint64_t now = sceKernelGetProcessTimeWide();
         uint16_t count = sceDisplayGetVcount();
@@ -305,15 +371,15 @@ static int screen_thread(SceSize size, void *arguments)
             counters.pauses++;
         else if (passed > 1)
             counters.missed_refreshes += passed - 1;
-        if (sceDisplayGetFrameBuf(&shown, SCE_DISPLAY_SETBUF_IMMEDIATE) < 0 || !shown.base)
-            continue;
 
-        int is_new = shown.base != last_base;
-        last_base = shown.base;
+        int is_new = take_flip(count, &shown);
         if (is_new && waiting)
             counters.skipped++;
         waiting |= is_new;
         if (waiting ? last_time && refresh - last_refresh < step : now - last_time < REPEAT_US)
+            continue;
+        // an app that shows one buffer all the time may not have flipped since the start
+        if (!waiting && (sceDisplayGetFrameBuf(&shown, SCE_DISPLAY_SETBUF_IMMEDIATE) < 0 || !shown.base))
             continue;
         struct picture picture = { now, refresh, 0, waiting ? 0 : PACK_FLAG_REPEAT, 0 };
         last_time = now;
@@ -537,6 +603,7 @@ static void reset(void *ring_bytes)
     sceClibMemset((void *)slot_busy, 0, sizeof slot_busy);
     pack_ring_init(&ring, ring_bytes, RING_BYTES);
     queue_head = queue_tail = 0;
+    flip_tail = flip_head;
     card_failed = finishing = split_waits = 0;
     part_start = 0;
     part_number = 1;
@@ -636,15 +703,12 @@ static void record(void)
 
 static int control_thread(SceSize size, void *arguments)
 {
-    char line[64];
-
     sceIoMkdir(DATA_FOLDER, 0777);
     sceClibMemset(audio_ports, 0, sizeof audio_ports);
     for (int port = 0; port < AUDIO_PORTS; port++)
         audio_ports[port].volume[0] = audio_ports[port].volume[1] = VOLUME_UNKNOWN;
     ring_lock = sceKernelCreateMutex("recorder_ring", SCE_KERNEL_ATTR_THREAD_PRIO, 0, NULL);
-    sceClibSnprintf(line, sizeof line, "app: loaded, %d modules play sound\n", install_hooks());
-    write_text(LOG_PATH, SCE_O_APPEND, line);
+    install_hooks();
     write_text(STATUS_PATH, SCE_O_TRUNC, "state=ready\n");
     for (;;) {
         char command[16];

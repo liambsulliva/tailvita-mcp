@@ -52,6 +52,7 @@ const LOSSES: Record<string, string> = {
   convert_failed: "pictures the converter refused",
   encode_failed: "pictures the encoder refused",
   torn: "pictures the app replaced while they were copied",
+  lost_flips: "pictures the app showed while the recorder was late",
   refused_records: "records that didn't fit in memory",
   audio_unknown: "sound buffers of an unknown kind",
 };

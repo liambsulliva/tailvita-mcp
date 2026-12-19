@@ -39,10 +39,10 @@ The app must be able to write to `ux0:data`.
 
 ## How it works
 
-- **Pictures.** A thread wakes at every screen refresh. When the app shows a new buffer, the Vita's hardware scales and converts it, and the hardware encoder codes it. While the app keeps showing the same buffer, a repeat is taken twice a second.
+- **Pictures.** The module hooks the app's calls to `sceDisplaySetFrameBuf`, so it knows every picture the app hands over. At the refresh where a picture reaches the screen, the Vita's hardware scales and converts it, and the hardware encoder codes it. While the app keeps showing the same picture, a repeat is taken twice a second.
 - **Sound.** The module hooks the app's calls to `sceAudioOutOutput` and codes each buffer as 4-bit IMA ADPCM, one track for each port.
 - **Clock.** Pictures and sound both carry the app's process time.
-- **Losses.** Every record has a number, every picture has a number and the refresh it was shown at, and the device counts missed refreshes, late encodes, refused writes and pauses. `convert` and `check` compare all of them.
+- **Losses.** Every record has a number, every picture has a number and the refresh it was shown at, and the device counts the app's calls (`flips`), missed refreshes, late encodes, refused writes and pauses. `convert` and `check` compare all of them.
 
 `device/pack.h` describes the file format.
 
@@ -60,7 +60,7 @@ The encoder sets the limit. A picture has to be coded before the next one arrive
 - **Card stalls.** The 4 MB buffer holds about 15 seconds. The longest write in the test took 0.32 seconds, in an app that loads nothing itself.
 - **Sleep and the home screen.** The recorder is written to reopen its file after the Vita sleeps, and counts a visit to the home screen as a pause. Neither has been tested.
 - **App rights.** Tested in an unsafe app with 0, 29, 77 and 109 MB of extra memory, and in a safe one with 109 MB. The system refuses the plain encoder library to a safe app, so the recorder loads the MP4 recorder library there.
-- **Late sound modules.** Sound from a module that the app loads after `recorder_app.suprx` is not recorded.
+- **Late modules.** Pictures and sound from a module that the app loads after `recorder_app.suprx` are not recorded. A sound port the app opens later is.
 - **Commercial games.** They don't load the module, so they can't be recorded.
 
 ## Building and testing
