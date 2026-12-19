@@ -55,6 +55,15 @@ The encoder sets the limit. A picture has to be coded before the next one arrive
 | 480x272 | 14.3 ms, 17.1 at worst | no loss in 13,323 pictures (3.7 minutes) | not tested, but has more time |
 | 640x368 | 22.1 ms, 24.1 at worst | loses a third | no loss in 680 pictures (23 seconds) |
 
+In Ghost Trick's debug build, across a chapter load:
+
+| Art | Size | Result |
+| --- | --- | --- |
+| Remastered, 60 a second | 480x272 | no loss in 10,117 pictures (170 seconds) |
+| DS, 30 a second | 640x368 | no loss in 4,103 pictures (137 seconds), 30.7 ms at worst |
+
+An app that is meant to run at 30 pictures a second may hand over more. Compare `flips` in `status` with the time recorded before you choose 640x368.
+
 - **Space.** Both sizes wrote about 0.26 MB a second, or just under 1 GB an hour.
 - **Sync.** Over a 10.5-minute recording, beeps stayed within 0.3 ms of a fixed offset from the app's own log. The converter assumes a buffer starts to play at most 22 ms after the app hands it over. That figure comes from Ghost Trick, so the true offset in another app may differ.
 - **Card stalls.** The 4 MB buffer holds about 15 seconds. The longest write in 10.5 minutes took 0.32 seconds, in an app that loads nothing itself.

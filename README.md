@@ -24,7 +24,7 @@ agent on liams-nas ── dotagents bin/vita ──┬── LAN 10.0.0.151 ─�
 | `tailnet/` | Tailnet listener `TVIT00011`. See [tailnet/README.md](tailnet/README.md). | Working from the Mac and the NAS. |
 | `tailnet/vendor/ts-control/` | ts-control from tailscale-vita `88a992c`, patched so packet-filter source ranges like `100.64.0.0-100.115.91.255` (Tailscale's default ACL) parse. Without it every tailnet packet is dropped. See its `PATCHES.md`. | Vendored. |
 | `vitacompanion-slim/` | Paul's memory-reduced companion, imported from the Mac. `tools/` holds the `vitacompanion` MCP server in TypeScript: status, commands, FTP, VPK install, srcVita builds and `vita_loop` actions. It finds the Vita on the local network first and falls back to the tailnet. | The companion is reference; its memory knobs are ported to `vitacompanion/`. The Mac runs a copy of `tools/` as its `vitacompanion` MCP server. |
-| `recorder/` | Records an app's screen and sound to the memory card as H.264, and converts the recording to MP4. See [recorder/README.md](recorder/README.md). | Passed a 10-minute test on the Vita with no loss, in its own test app. Not yet run inside a game. |
+| `recorder/` | Records an app's screen and sound to the memory card as H.264, and converts the recording to MP4. See [recorder/README.md](recorder/README.md). | Recorded Ghost Trick's debug build across a chapter load with no loss, for about 3 minutes in each art set. Not yet run for hours. |
 | `ps-vita-mcp/` | devloop and resident MCP servers. | Not imported yet (still on the Mac). |
 
 ### The device
