@@ -85,6 +85,34 @@ test("a request refused after the first frame is tried again", async () => {
   assert.equal(vita.seen.requests, 3);
 });
 
+test("a picture cut off by a stalled daemon is left out and the stream goes on", async () => {
+  const vita = fakeVita("mac");
+  const { captureDirect } = vita;
+  let calls = 0;
+  vita.captureDirect = async (host, quality) => {
+    if (++calls === 2) throw new Error("the picture arrived incomplete");
+    return calls === 3 ? null : captureDirect(host, quality);
+  };
+  const chunks: Buffer[] = [];
+  const lines: string[] = [];
+  await stream(vita, collect(chunks, 1), (line) => lines.push(line), { frames: 2, interval: 0 });
+  assert.deepEqual(lines.map((line) => JSON.parse(line).offset), [0, 2]);
+  assert.deepEqual(chunks.map((chunk) => chunk.length), [2, 3]);
+  assert.equal(calls, 4);
+});
+
+test("a picture that keeps failing ends the stream with its own error", async () => {
+  const vita = fakeVita("mac");
+  const { captureDirect } = vita;
+  let calls = 0;
+  vita.captureDirect = async (host, quality) => {
+    if (++calls > 1) throw new Error("the picture arrived incomplete");
+    return captureDirect(host, quality);
+  };
+  await assert.rejects(stream(vita, collect([]), () => undefined, { frames: 2, interval: 0, retryFor: 0 }), /incomplete/);
+  assert.equal(vita.seen.closed, 1);
+});
+
 test("a missing capture port closes the route without pressing buttons", async () => {
   const vita = fakeVita("tailnet", 0);
   await assert.rejects(stream(vita, new Writable(), assert.fail, { frames: 1 }), /capture port/);

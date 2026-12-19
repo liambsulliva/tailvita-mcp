@@ -16,7 +16,7 @@ interface StreamOptions {
   interval?: number; // minimum milliseconds between requests
   quality?: number;
   isOverlapped?: boolean;
-  retryFor?: number; // milliseconds to retry a refused request after the first frame
+  retryFor?: number; // milliseconds to retry a failed request after the first frame
 }
 
 const USAGE = "Usage: node stream.mts [frame-count] [--quality 1-100] [--overlap]";
@@ -39,7 +39,7 @@ export const stream = async (
   vita: Capture,
   output: Writable,
   report: (line: string) => void,
-  { frames = Infinity, interval = 100, quality, isOverlapped = false, retryFor = 10_000 }: StreamOptions = {},
+  { frames = Infinity, interval = 100, quality, isOverlapped = false, retryFor = 180_000 }: StreamOptions = {},
 ) => {
   try {
     const [route, host] = await vita.route(false);
@@ -48,17 +48,24 @@ export const stream = async (
     let hasPicture = false;
 
     const capture = async () => {
-      const deadline = performance.now() + retryFor;
+      const failingSince = performance.now();
+      const deadline = failingSince + retryFor;
       for (;;) {
         const requested = Date.now();
-        const picture = await vita.captureDirect(host, jpegQuality);
-        if (picture) {
-          hasPicture = true;
-          return { requested, received: Date.now(), picture };
+        let failure = new Error("The Vita capture port is unavailable.");
+        try {
+          const picture = await vita.captureDirect(host, jpegQuality);
+          if (picture) {
+            hasPicture = true;
+            return { requested, received: Date.now(), picture };
+          }
+        } catch (error) {
+          failure = error as Error;
         }
-        // the tailnet forwarder can still hold its only slot for the last picture
-        if (!hasPicture || performance.now() >= deadline) throw new Error("The Vita capture port is unavailable.");
-        await delay(250);
+        // a stalled daemon cuts its picture off, ends itself after 45 s and is started again
+        if (!hasPicture || performance.now() >= deadline) throw failure;
+        const isQuick = performance.now() - failingSince < 10_000;
+        await delay(isQuick ? 250 : 2000);
       }
     };
 

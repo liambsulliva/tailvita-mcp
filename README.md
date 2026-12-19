@@ -55,11 +55,27 @@ In each JSON line, `offset` and `bytes` locate the frame in stdout. `requested` 
 
 **Frame rate.** Expect 1 to 2 frames a second on the LAN and less over the tailnet, so use it to see what is on screen and not to judge animation timing. The daemon encodes on the Vita's CPU and needs a new connection for each frame. A lower `--quality` sends fewer bytes, which helps most on a slow link: on a phone hotspot a frame took 23 s at 85 (103 KB) and 14 s at 70 (71 KB).
 
-**Enlarged-memory games.** Capture works with one in front, and was measured with Ghost Trick on 2026-11-20. Launching the game makes the Vita end the daemon, and its watchdog brings it back about 25 s later. A running stream fails at that point, so start it again once the daemon is back. The stream never falls back to the system screenshot, which would end the daemon again.
+**Enlarged-memory games.** Capture works with one in front, and was measured with Ghost Trick on 2026-11-20. Launching the game makes the Vita end the daemon, and its watchdog brings it back about 25 s later. A running stream waits for it and then goes on, leaving a gap in the frame times. The stream never falls back to the system screenshot, which would end the daemon again.
 
-A request refused after the first frame is tried again for 10 s, because the tailnet forwarder can hold its one capture slot for a moment after a picture. A refusal on the first frame fails at once.
+After the first frame, a request that is refused, times out or brings a cut-off picture is tried again for 3 minutes. That covers the tailnet forwarder holding its one capture slot, and a stalled daemon, which ends itself after 45 s and is started again by its watchdog. Cut-off pictures are never written. A failure on the first frame ends the stream at once.
 
-Tests, with no Vita needed: `~/.dotagents/bin/mac-run node --test stream.test.mts`.
+Tests, with no Vita needed: `~/.dotagents/bin/mac-run node --test stream.test.mts follow.test.mts`.
+
+### Following files while a game writes them
+
+`follow.mts` copies the new bytes of one or more growing files to local files. It needs the same setup as `stream.mts`, but not the Tailnet Daemon.
+
+```sh
+node follow.mts ux0:/data/ghosttrick/captures/burst/window.bin=window.bin ux0:/data/ghosttrick/run.log=run.log
+```
+
+It prints one JSON line to stderr for each pull. `--interval` sets the seconds between rounds (default 1), and `--idle` ends the run after that many seconds without new bytes. It continues from the size of the local file, so the same command resumes after a failure. It stops if the file on the Vita is shorter than the local one.
+
+**Keep to one FTP session at a time with companion 1.08.** Name every file you need in one `follow.mts` call, and run no `vita get`, `vita logs`, `vita ls` or `vita screenshot` beside it. 1.08 takes its FTP memory from the `taipool` library. Versions of taipool before 2026-11-15 damage their block list when one session closes while a later one stays open and a third then opens. The next allocation or free loops forever, and after that FTP accepts connections but sends no greeting, while the command port still answers. Two downloads at once can't work on 1.08 in any case, because its 1 MiB heap has no room for a second 512 KiB buffer.
+
+This matches a stall on 2026-12-19, when a `run.log` pull ran beside a reader that opened a new session for each poll. An offline run of the old taipool code hung the same way, but which taipool version the Vita's copy was built with is not recorded. The capture port stalled in the same second, and how the two are connected is not confirmed.
+
+Only a restart of the Vita clears a hung FTP server. Turning Wi-Fi off doesn't, and it takes the command port down too: the companion stops that port first and then waits forever for the FTP thread. Companion 1.10 doesn't use taipool.
 
 ## Rules for deploying companion modules
 
