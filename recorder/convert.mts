@@ -90,7 +90,8 @@ export const convert = async (folder: string, output: string) => {
   if (parameterSets.some((unit) => !unit)) throw new Error("The first key picture has no parameter sets.");
   const session = parseSettings((await readRecords(folder).next()).value!.payload.toString());
   const tracks = [...ports.values()];
-  const aspect = `${session.screen_width}:${session.screen_height}`;
+  // a recording that starts before the app draws doesn't know the size, and nearly every app uses the full screen
+  const aspect = Number(session.screen_width) ? `${session.screen_width}:${session.screen_height}` : "960:544";
   const ffmpeg = spawn("ffmpeg", ffmpegArguments(tracks, aspect, output), { stdio: ["pipe", "inherit", "pipe"] });
   const closed = once(ffmpeg, "close").finally(() => (hasClosed = true));
   closed.catch(() => undefined); // a missing ffmpeg surfaces at the end
@@ -98,7 +99,7 @@ export const convert = async (folder: string, output: string) => {
   ffmpeg.stderr.on("data", (text: Buffer) => (complaint += text));
 
   const send = async (data: Buffer) => {
-    if (!hasClosed && !ffmpeg.stdin.write(data)) await Promise.race([once(ffmpeg.stdin, "drain"), closed]);
+    if (!hasClosed && !ffmpeg.stdin.write(data)) await Promise.race([once(ffmpeg.stdin, "drain").catch(() => closed), closed]);
   };
   const sendSound = async (port: SoundPort, timeUs: number, samples: Buffer) => {
     await send(writeBlock(port.track, timeUs, samples, true));

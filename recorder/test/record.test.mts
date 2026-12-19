@@ -31,8 +31,8 @@ const header = (type: number, timeUs: number, payload: Buffer, fields: Partial<R
   return Buffer.concat([bytes, payload]);
 };
 
-const sessionRecord = () =>
-  header(RecordType.session, START_US, Buffer.from("version=1\nname=t\nwidth=320\nheight=192\nscreen_width=960\nscreen_height=544\n"));
+const sessionRecord = (screenWidth = 960, screenHeight = 544) =>
+  header(RecordType.session, START_US, Buffer.from(`version=1\nname=t\nwidth=320\nheight=192\nscreen_width=${screenWidth}\nscreen_height=${screenHeight}\n`));
 
 //* one picture per refresh, where one late wake-up must not show in the MP4
 const pictureRecord = (index: number) => {
@@ -113,6 +113,12 @@ test("a whole recording converts with every picture on time and the sound in pla
   const heard = Array.from({ length: samples.length / 2 }, (_, index) => samples.readInt16LE(index * 2)).findIndex((value) => Math.abs(value) > 5000);
   const wanted = BEEP_US + (FRAMES * 1e6) / RATE;
   assert.ok(Math.abs((heard * 1e6) / 48_000 - wanted) < 2500, `beep at ${heard / 48} ms, expected at ${wanted / 1000} ms`);
+});
+
+test("a recording that began before the app drew anything converts", async () => {
+  const output = join(folder, "early.mp4");
+  await convert(pack("early", [sessionRecord(0, 0), ...wholeRecording().slice(1)]), output);
+  assert.equal(probe(output, "-show_entries", "stream=display_aspect_ratio").streams[0].display_aspect_ratio, "30:17");
 });
 
 test("a lost record and a lost picture are reported", async () => {

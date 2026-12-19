@@ -14,6 +14,7 @@ int main(int count, char **arguments)
     int drain = count < 2; // any argument keeps the ring full, to show refused records
 
     pack_ring_init(&ring, memory, sizeof memory);
+    ring.head = ring.tail = 0u - 100000; // a long recording passes 4 GB, where these start over
     while (fread(&header, sizeof header, 1, stdin) == 1) {
         const uint8_t *bytes = payload;
         if (header.bytes > sizeof payload || fread(payload, 1, header.bytes, stdin) != header.bytes)
