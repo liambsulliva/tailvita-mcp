@@ -11,24 +11,31 @@ endif()
 project(tailnet_daemon_launcher C)
 include("${VITASDK}/share/vita.cmake" REQUIRED)
 
-# The launcher bubble. It is a system-mode app with a 4 MiB
-# budget, so it can open beside a running game.
-add_executable(launcher launcher.c)
-target_compile_options(launcher PRIVATE -Wall -O2 -std=gnu11)
+# The app in the bubble. It is a system-mode app with a budget, so it can open
+# beside a running game: 2.25 MiB for the frame, 1.5 MiB of heap, the program
+# with its strip and network memory, and the system's font library.
+add_executable(launcher app/main.c app/ui.c app/json.c app/screen.c app/font_pvf.c app/api.c app/start.c
+  vendor/qrcodegen.c)
+target_compile_options(launcher PRIVATE -Wall -Wextra -O2 -std=gnu11)
 target_link_libraries(launcher
   taihen_stub
   SceBgAppUtil_stub
   SceAppMgr_stub
   SceCtrl_stub
+  SceDisplay_stub
+  SceNet_stub
+  SceNetCtl_stub
+  ScePower_stub
+  ScePvf_stub
   SceSysmodule_stub)
-vita_create_self(eboot.bin launcher UNSAFE MEMSIZE 4096)
+vita_create_self(eboot.bin launcher UNSAFE MEMSIZE 8192)
 
-# The SceShell hook. After the launcher's SELF: vita.cmake's CONFIG argument
+# The SceShell hook. Its name has its version (shell_module.c). After the launcher's SELF: vita.cmake's CONFIG argument
 # leaks into later vita_create_self calls.
-add_executable(tailnet_shell shell_module.c)
-target_compile_options(tailnet_shell PRIVATE -Wall -O2 -fno-pic -fno-PIC -std=gnu99)
-target_link_options(tailnet_shell PRIVATE -Wl,-q -nostdlib)
-target_link_libraries(tailnet_shell
+add_executable(tailnet_shell2 shell_module.c)
+target_compile_options(tailnet_shell2 PRIVATE -Wall -O2 -fno-pic -fno-PIC -std=gnu99)
+target_link_options(tailnet_shell2 PRIVATE -Wl,-q -nostdlib)
+target_link_libraries(tailnet_shell2
   taihen_stub
   SceLibKernel_stub
   SceKernelModulemgr_stub
@@ -36,7 +43,7 @@ target_link_libraries(tailnet_shell
   SceIofilemgr_stub
   SceAppMgr_stub
   gcc)
-vita_create_self(tailnet_shell.suprx tailnet_shell
+vita_create_self(tailnet_shell.suprx tailnet_shell2
   CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/tailnet_shell.yml
   UNSAFE)
 

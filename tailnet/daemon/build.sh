@@ -1,15 +1,19 @@
 #!/bin/bash
-# Build the Tailnet Daemon package: one bubble, two programs.
+# Build Tailnet MCP: one bubble, two programs.
 #
-#   eboot.bin   launcher (launcher.c): loads the SceShell module and the
-#               kernel capture helper, starts the service, exits.
+#   eboot.bin   the app (app/): a small screen that starts and controls the
+#               service.
 #   eboot2.bin  the service: tailnet-listener built with `--features daemon`,
 #               in a SELF that carries a memory budget.
 #
 # The two-program layout and the SFO pair (sfo_make.py) are what a Vita
 # background-app package needs; see THIRD_PARTY.md for where they come from.
 #
-# Run on the NAS:  nice -n 15 ./build.sh
+# build/ then has the two files of a release (API.md): tailnet-mcp.vpk and
+# tailnet-mcp-api<N>.json. The version is the one in ../Cargo.toml.
+#
+# On the Mac:      mac-run --get tailnet/daemon/build/ ./build.sh
+# On the NAS:      nice -n 15 ./build.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -22,9 +26,13 @@ export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 OUT="$HERE/build"
 mkdir -p "$OUT"
 
-LAUNCHER_ID="TVIT00013"; LAUNCHER_TITLE="Tailnet Daemon"
-SERVICE_ID="TVIT00014";  SERVICE_TITLE="Tailnet Service"
+LAUNCHER_ID="TVIT00013"; LAUNCHER_TITLE="Tailnet MCP"
+SERVICE_ID="TVIT00014";  SERVICE_TITLE="Tailnet MCP service"
 CONTENT_TAIL="TAILNETDAEMON000"
+
+VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$TAILNET/Cargo.toml" | head -1)"
+API="$(sed -n 's/^pub const API_VERSION: u32 = \([0-9]*\);$/\1/p' "$TAILNET/src/api.rs")"
+[ -n "$VERSION" ] && [ -n "$API" ] || { echo "can't read the version or the API version" >&2; exit 1; }
 
 # The service's budget, in KiB. Measured on the Vita with a 6 MiB heap and a
 # 16 MiB budget: 3.0 MiB free at start, 2.0 MiB free once every thread was
@@ -38,7 +46,7 @@ CONTENT_TAIL="TAILNETDAEMON000"
 MEMSIZE_KB=15360
 ATTRIBUTE=3
 
-echo "==> launcher, SceShell module, kernel capture helper"
+echo "==> app, SceShell module, kernel capture helper"
 cmake -S "$HERE" -B "$OUT/cmake" >/dev/null
 cmake --build "$OUT/cmake" -j2 >/dev/null
 
@@ -67,7 +75,8 @@ python3 "$HERE/sfo_make.py" --out "$OUT" \
   --tail "$CONTENT_TAIL"
 
 echo "==> vpk"
-rm -f "$OUT/tailnet-daemon.vpk"
+rm -f "$OUT"/*.vpk "$OUT"/tailnet-mcp-api*.json
+printf '{"version":"%s","api":%s}\n' "$VERSION" "$API" > "$OUT/release.json"
 vita-pack-vpk \
   -s "$OUT/param.sfo" \
   -b "$OUT/cmake/eboot.bin" \
@@ -75,9 +84,13 @@ vita-pack-vpk \
   -a "$OUT/param2.sfo=sce_sys/param2.sfo" \
   -a "$OUT/cmake/tailnet_shell.suprx=tailnet_shell.suprx" \
   -a "$OUT/cmake/tailnet_capture.skprx=tailnet_capture.skprx" \
+  -a "$OUT/release.json=release.json" \
   -a "$HERE/assets/icon0.png=sce_sys/icon0.png" \
   -a "$HERE/assets/bg0.png=sce_sys/livearea/contents/bg0.png" \
   -a "$HERE/assets/startup.png=sce_sys/livearea/contents/startup.png" \
   -a "$HERE/assets/template.xml=sce_sys/livearea/contents/template.xml" \
-  "$OUT/tailnet-daemon.vpk"
-ls -l "$OUT/tailnet-daemon.vpk"
+  "$OUT/tailnet-mcp.vpk"
+SIZE="$(wc -c < "$OUT/tailnet-mcp.vpk" | tr -d ' ')"
+SHA="$( (sha256sum "$OUT/tailnet-mcp.vpk" 2>/dev/null || shasum -a 256 "$OUT/tailnet-mcp.vpk") | cut -d' ' -f1)"
+printf '{"version":"%s","api":%s,"file":"tailnet-mcp.vpk","size":%s,"sha256":"%s"}\n' \
+  "$VERSION" "$API" "$SIZE" "$SHA" | tee "$OUT/tailnet-mcp-api$API.json"

@@ -1,10 +1,10 @@
 #!/bin/bash
-# Draws the Tailnet Daemon bubble art with ImageMagick. The Vita wants 8-bit
+# Draws the Tailnet MCP bubble art with ImageMagick. The Vita wants 8-bit
 # palette PNGs at exactly these sizes: icon0 128x128, bg0 840x500, startup
 # 280x158. Run from this folder; the PNGs are committed.
 set -euo pipefail
 cd "$(dirname "$0")"
-BG="#10202b"; LINE="#2f6f7f"; NODE="#5fd0c0"; HUB="#f2f5f7"; TEXT="#f2f5f7"; DIM="#8fb3bd"
+BG="#10202b"; LINE="#2f6f7f"; NODE="#5fd0c0"; HUB="#f2f5f7"; TEXT="#f2f5f7";
 FONT="DejaVu-Sans-Bold"
 
 # A hub joined to three nodes, drawn in a 128x128 box.
@@ -17,16 +17,13 @@ GLYPH=(-stroke "$LINE" -strokewidth 5 -fill none
 convert -size 128x128 "xc:$BG" "${GLYPH[@]}" -colors 64 PNG8:icon0.png
 
 # The start button's frame (startup.png) sits over the middle of this image,
-# so the middle is left empty and the words go underneath.
+# so the middle is left empty and the name goes underneath.
 convert -size 840x500 "xc:$BG" \
-  -font "$FONT" -fill "$TEXT" -pointsize 30 -gravity south -annotate +0+92 "Tailnet Daemon" \
-  -font DejaVu-Sans -fill "$DIM" -pointsize 20 \
-  -annotate +0+56 "Open to start the background service." \
-  -annotate +0+28 "Hold L while opening to stop it." \
+  -font "$FONT" -fill "$TEXT" -pointsize 30 -gravity south -annotate +0+60 "Tailnet MCP" \
   -colors 64 PNG8:bg0.png
 
 convert -size 280x158 "xc:$BG" \
   \( -size 128x128 xc:none "${GLYPH[@]}" -resize 72x72 \) -geometry +22+43 -composite \
   -font "$FONT" -fill "$TEXT" -pointsize 26 -annotate +108+76 "Tailnet" \
-  -font "$FONT" -fill "$NODE" -pointsize 26 -annotate +108+108 "Daemon" \
+  -font "$FONT" -fill "$NODE" -pointsize 26 -annotate +108+108 "MCP" \
   -colors 64 PNG8:startup.png

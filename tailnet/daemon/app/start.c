@@ -1,32 +1,25 @@
-/* Tailnet Daemon launcher (eboot.bin, the visible bubble).
+/* Starts the background service (eboot2.bin in this package: the tailnet
+ * listener built with the `daemon` feature). The service keeps running with no
+ * app open.
  *
- * Opened normally, it has the background service started (eboot2.bin in this
- * package: the tailnet listener built with the `daemon` feature) and exits.
- * The service keeps running with no app open. The SceShell watchdog does the
- * starting, once this app has closed; this app starts the service itself only
- * when no watchdog is loaded.
+ * Before that it loads tailnet_shell.suprx into SceShell (shell_module.c),
+ * which lets the service start while an enlarged-memory game is running, does
+ * the start itself and repeats it when the system ends the service. Where the
+ * config asks for screenshots it also loads tailnet_capture.skprx
+ * (capture_kernel.c), the kernel helper the service reads the screen through.
+ * Both are loaded at run time with taiHEN; nothing is written under ur0:tai,
+ * and both are gone after a reboot.
  *
- * Opened with L held, it stops the service and tells the watchdog to leave
- * it stopped.
- *
- * Before starting the service it loads tailnet_shell.suprx into SceShell
- * (shell_module.c). That module lets the service start while an
- * enlarged-memory game is running, and starts it again when the system ends
- * it. It also loads tailnet_capture.skprx (capture_kernel.c), the kernel
- * helper the service's screenshot port reads the screen through. Both are
- * loaded at run time with taiHEN; nothing is written under ur0:tai, and both
- * are gone after a reboot.
- *
- * There is no screen output. Each step goes to
- * ux0:data/tailnet-listener/launcher.log.
+ * The steps and the files are the ones in API.md, "Start the service without
+ * opening Tailnet MCP". Each goes to ux0:data/tailnet-listener/launcher.log.
  */
+#include "start.h"
+
 #include <psp2/appmgr.h>
 #include <psp2/bgapputil.h>
-#include <psp2/ctrl.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/clib.h>
-#include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/sysmodule.h>
 #include <stdarg.h>
@@ -47,21 +40,26 @@
 #define CAP_READY DIR_PATH "/capture2-ready"
 /* Leave the kernel alone when this file exists. */
 #define NO_CAPTURE DIR_PATH "/no-capture"
+/* Written before the kernel helper is loaded, and removed by the SceShell
+ * module on its first start of a boot: one try per boot, whatever came of it. */
+#define CAP_TRIED DIR_PATH "/capture2-tried"
+#define CONFIG_PATH DIR_PATH "/config.toml"
 /* While this file exists the SceShell module restarts a service that died. */
 #define KEEP_PATH DIR_PATH "/keepalive"
 /* The service exits when it sees this file. */
 #define STOP_PATH DIR_PATH "/stop"
-/* Asks the SceShell watchdog to start the service once this app has closed. */
+/* Asks the SceShell watchdog to start the service. */
 #define START_NOW DIR_PATH "/start-now"
-/* Written by the SceShell module when a copy with a watchdog is loaded. */
+/* Written by the SceShell module when it is loaded: its version, nothing by
+ * version 1, or `unsupported` on a firmware it has no hook for. */
 #define SHELL_READY DIR_PATH "/shell-ready"
-/* One byte per open; the service removes the file once it has run for a
- * minute. Its size is the number of opens in a row that were not followed by
+/* One byte per start; the service removes the file once it has run for a
+ * minute. Its size is the number of starts in a row that were not followed by
  * a running service, which on 2026-11-24 meant the Vita had rebooted. */
 #define ATTEMPTS DIR_PATH "/open-attempts"
 #define SERVICE_ID "TVIT00014"
 
-static void say(const char *fmt, ...)
+void say(const char *fmt, ...)
 {
     char line[200];
     va_list ap;
@@ -100,6 +98,19 @@ static int copy_file(const char *src, const char *dst)
     return n < 0 ? n : total;
 }
 
+static void touch(const char *path)
+{
+    SceUID fd = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    if (fd >= 0)
+        sceIoClose(fd);
+}
+
+static int exists(const char *path)
+{
+    SceIoStat st;
+    return sceIoGetstat(path, &st) >= 0;
+}
+
 /* SceShell's pid, or < 0. Checked by asking for its title back. */
 static SceUID find_shell(void)
 {
@@ -115,10 +126,24 @@ static SceUID find_shell(void)
     return shell;
 }
 
-/* True only when the module was loaded by this call and stayed: the first
- * time the bubble is opened after a boot. A copy that finds itself already
- * there answers 80024501, as does one that could not install its hook. */
-static int load_shell_module(SceUID shell, int careful)
+typedef enum { SHELL_NONE, SHELL_OLD, SHELL_OK, SHELL_UNSUPPORTED } Shell;
+
+static Shell read_shell_ready(void)
+{
+    char buf[16] = { 0 };
+    SceUID fd = sceIoOpen(SHELL_READY, SCE_O_RDONLY, 0);
+    if (fd < 0)
+        return SHELL_NONE;
+    int n = sceIoRead(fd, buf, sizeof buf - 1);
+    sceIoClose(fd);
+    if (n <= 0)
+        return SHELL_OLD;
+    return buf[0] == 'u' ? SHELL_UNSUPPORTED : SHELL_OK;
+}
+
+/* Loads the module and says what is in SceShell afterwards. A copy that finds
+ * itself already there refuses to start, and still writes SHELL_READY. */
+static Shell load_shell_module(SceUID shell, int careful)
 {
     SceIoStat st;
     /* Without the shell module nothing clears a marker left by an earlier boot, and
@@ -130,18 +155,18 @@ static int load_shell_module(SceUID shell, int careful)
         else
             say("launcher: %s exists; SceShell left alone", NO_HOOK);
         sceIoRemove(CAP_READY);
-        return 0;
+        return SHELL_NONE;
     }
     int n = copy_file(MOD_SRC, MOD_DST);
     if (n <= 0) {
         say("launcher: copying the shell module failed (%08X)", (unsigned)n);
         sceIoRemove(CAP_READY);
-        return 0;
+        return SHELL_NONE;
     }
     say("launcher: loading the shell module into SceShell pid %08X", (unsigned)shell);
     SceUID mod = taiLoadStartModuleForPid(shell, MOD_DST, 0, NULL, 0);
     say("launcher: shell module -> %08X", (unsigned)mod);
-    return mod >= 0;
+    return read_shell_ready();
 }
 
 /* Loads the kernel helper, once per boot.
@@ -149,33 +174,27 @@ static int load_shell_module(SceUID shell, int careful)
  * A kernel module must not be loaded twice. On 2026-11-21 a second load was
  * refused with 8002D013 and the service then failed to start; a third was
  * followed by the Vita shutting down. Nothing in user mode says whether the
- * helper is already there, so the load is tied to the one event that happens
- * once per boot: the SceShell module being loaded for the first time
- * (`first_open`). An earlier version compared boot times instead, which
- * drifts by however long the Vita has slept. */
-static void load_capture_module(SceUID shell, int first_open, int careful)
+ * helper is already there, so CAP_TRIED is written before the load, and only
+ * the SceShell module's first start of a boot removes it. That works whichever
+ * app loaded the SceShell module. Comparing boot times instead drifts by
+ * however long the Vita has slept. */
+static void load_capture_module(SceUID shell, int careful)
 {
     SceIoStat st;
-    if (sceIoGetstat(NO_CAPTURE, &st) >= 0) {
-        say("launcher: %s exists; kernel helper not loaded", NO_CAPTURE);
+    if (sceIoGetstat(NO_CAPTURE, &st) >= 0)
+        return;
+    if (careful) {
+        say("launcher: kernel helper not loaded this time");
         return;
     }
-    if (careful && first_open) {
-        say("launcher: kernel helper not loaded this time; no screenshots until the next boot");
-        return;
-    }
-    if (!first_open) {
-        say("launcher: not the first open of this boot; kernel helper left as it is (%s)",
+    if (sceIoGetstat(CAP_TRIED, &st) >= 0 || sceIoGetstat(CAP_READY, &st) >= 0) {
+        say("launcher: kernel helper left as it is (%s)",
             sceIoGetstat(CAP_READY, &st) >= 0 ? "loaded" : "not loaded");
         return;
     }
-    /* A second guard that does not rest on taiLoadStartModuleForPid's answer for a
-     * copy that returned NO_RESIDENT (never checked on the Vita). The shell module
-     * removes the marker on its first load of a boot, before this runs, so a marker
-     * still here means the helper was loaded earlier in this boot. */
-    if (sceIoGetstat(CAP_READY, &st) >= 0) {
-        say("launcher: %s exists, so the helper is already loaded this boot; not loading it again",
-            CAP_READY);
+    touch(CAP_TRIED);
+    if (sceIoGetstat(CAP_TRIED, &st) < 0) {
+        say("launcher: %s can't be written; kernel helper not loaded", CAP_TRIED);
         return;
     }
     sceIoRemove(CAP_READY);
@@ -203,20 +222,7 @@ static void load_capture_module(SceUID shell, int first_open, int careful)
     }
 }
 
-static void touch(const char *path)
-{
-    SceUID fd = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-    if (fd >= 0)
-        sceIoClose(fd);
-}
-
-static int exists(const char *path)
-{
-    SceIoStat st;
-    return sceIoGetstat(path, &st) >= 0;
-}
-
-/* How many opens in a row were not followed by a running service; adds this one. */
+/* How many starts in a row were not followed by a running service; adds this one. */
 static int count_open(void)
 {
     SceIoStat st;
@@ -235,7 +241,7 @@ static int count_open(void)
 /* Starts the service from here and stays until it has been seen running for
  * 3 s (or 10 s have passed), so the service is not coming up while this app
  * closes. Used only when no SceShell watchdog can start it. */
-static void start_service_directly(void)
+static int start_service_directly(void)
 {
     int rc = sceSysmoduleLoadModule(SCE_SYSMODULE_BG_APP_UTIL);
     say("launcher: load BG_APP_UTIL -> %08X", (unsigned)rc);
@@ -257,7 +263,7 @@ static void start_service_directly(void)
             seen_at = ms;
         if (!running && seen_at >= 0) {
             say("launcher: service appeared after %d ms and was gone at %d ms", seen_at, ms);
-            return;
+            return 0;
         }
         if (seen_at >= 0 && ms - seen_at >= 3000)
             break;
@@ -266,67 +272,61 @@ static void start_service_directly(void)
         say("launcher: service running since %d ms", seen_at);
     else
         say("launcher: service did not appear within 10 s");
+    return seen_at >= 0;
 }
 
-static int l_held(void)
+int service_is_running(void)
 {
-    SceCtrlData pad;
-    /* The first reads after start can be empty; sample for a quarter second. */
-    for (int i = 0; i < 5; i++) {
-        sceClibMemset(&pad, 0, sizeof pad);
-        if (sceCtrlPeekBufferPositive(0, &pad, 1) >= 0 && (pad.buttons & SCE_CTRL_LTRIGGER))
-            return 1;
-        sceKernelDelayThread(50 * 1000);
-    }
-    return 0;
+    SceUID pid = -1;
+    return sceAppMgrGetIdByName(&pid, SERVICE_ID) >= 0 && pid > 0;
 }
 
-int main(void)
+int service_is_kept(void)
+{
+    return exists(KEEP_PATH);
+}
+
+StartResult service_start(void)
 {
     sceIoMkdir("ux0:data", 0777);
     sceIoMkdir(DIR_PATH, 0777);
     say("launcher: start (uptime %us)", (unsigned)(sceKernelGetSystemTimeWide() / 1000000ULL));
 
-    if (l_held()) {
-        sceIoRemove(KEEP_PATH);
-        touch(STOP_PATH);
-        say("launcher: L held; service told to stop, restarts off");
-        sceKernelDelayThread(500 * 1000);
-        sceKernelExitProcess(0);
-        return 0;
-    }
+    /* A new install has no screenshots, so it never needs the kernel helper. */
+    if (!exists(CONFIG_PATH))
+        touch(NO_CAPTURE);
 
-    /* Each open that was not followed by a running service makes the next
+    /* Each start that was not followed by a running service makes the next
      * one load less: first no kernel helper, then nothing in SceShell either,
-     * then nothing at all for one open. */
+     * then nothing at all for one start. */
     int unconfirmed = count_open();
     if (unconfirmed > 0)
-        say("launcher: the last %d open(s) were not followed by a service that stayed up", unconfirmed);
+        say("launcher: the last %d start(s) were not followed by a service that stayed up", unconfirmed);
     if (unconfirmed >= 3) {
         sceIoRemove(ATTEMPTS);
-        say("launcher: nothing loaded or started this time; the next open tries everything again");
-        sceKernelDelayThread(500 * 1000);
-        sceKernelExitProcess(0);
-        return 0;
+        say("launcher: nothing loaded or started this time; the next start tries everything again");
+        return START_FAILED;
     }
 
     sceIoRemove(STOP_PATH);
     sceIoRemove(START_NOW);
     sceIoRemove(SHELL_READY);
-    SceUID shell = find_shell();
-    if (shell >= 0)
-        load_capture_module(shell, load_shell_module(shell, unconfirmed >= 2), unconfirmed >= 1);
+    SceUID pid = find_shell();
+    Shell shell = pid >= 0 ? load_shell_module(pid, unconfirmed >= 2) : SHELL_NONE;
+    if (shell == SHELL_UNSUPPORTED || shell == SHELL_OLD) {
+        sceIoRemove(ATTEMPTS);
+        say(shell == SHELL_OLD ? "launcher: an older shell module is loaded; the Vita has to restart first"
+                               : "launcher: firmware not supported");
+        return shell == SHELL_OLD ? START_NEEDS_RESTART : START_UNSUPPORTED;
+    }
+    if (shell == SHELL_OK)
+        load_capture_module(pid, unconfirmed >= 1);
 
     touch(KEEP_PATH);
-    if (exists(SHELL_READY)) {
-        /* The watchdog starts the service after this app has closed. */
+    if (shell == SHELL_OK) {
         touch(START_NOW);
         say("launcher: asked the SceShell watchdog to start the service");
-    } else {
-        start_service_directly();
+        return START_OK;
     }
-    say("launcher: exit");
-    sceKernelDelayThread(500 * 1000);
-    sceKernelExitProcess(0);
-    return 0;
+    return start_service_directly() ? START_OK : START_FAILED;
 }

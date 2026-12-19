@@ -10,3 +10,6 @@
 - `shell_module.c` installs the hook GrapheneCt's LowMemMode plugin installs
   (github.com/GrapheneCt/LowMemMode): the same SceShell offsets per module
   NID and the same replacement function. The code around it is ours.
+- `vendor/qrcodegen.c` and `.h` are Project Nayuki's QR Code generator,
+  release 1.8.0 (MIT, github.com/nayuki/QR-Code-generator), unchanged. The
+  licence is at the top of both files.
