@@ -31,8 +31,8 @@ const fakeVita = (react: (request: string, files: Map<string, Buffer>) => void, 
 };
 
 test("the request carries the size, and bad options are refused", () => {
-  const request = buildRequest({ title: "GHTRDBG01" }, new Date("2026-12-19T18:30:05Z"));
-  assert.deepEqual([request.name, request.width, request.height, request.rate], ["GHTRDBG01-20261219-183005", 640, 368, "60"]);
+  const request = buildRequest({}, new Date("2026-12-19T18:30:05Z"));
+  assert.deepEqual([request.name, request.width, request.height, request.rate], ["recording-20261219-183005", 640, 368, "60"]);
   assert.throws(() => buildRequest({ size: "640x360" }), /multiples of 16/);
   assert.throws(() => buildRequest({ rate: "45" }), /30 or 60/);
   assert.throws(() => buildRequest({ bits: "2M" }), /whole number/);
@@ -47,6 +47,12 @@ test("start waits for this recording, and stop for the closed file", async () =>
   });
   assert.equal((await start(device, { name: "one" })).name, "one");
   assert.equal((await stop(device)).state, "stopped");
+});
+
+test("a request no app takes is cancelled, so a later app doesn't start recording", async () => {
+  const { device, files } = fakeVita(() => undefined);
+  await assert.rejects(start(device, { wait: "1" }), /No app took the request/);
+  assert.equal(String(files.get(`${DATA}/request`)), "command=cancel\n");
 });
 
 test("a failed start says why", async () => {

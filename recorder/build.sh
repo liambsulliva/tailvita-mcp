@@ -1,5 +1,5 @@
 #!/bin/sh
-# builds screen-recorder.vpk: the bubble and the two modules it installs
+# builds recorder_app.suprx, the module an app ships and loads, and the test app around it
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -8,4 +8,4 @@ export PATH="$VITASDK/bin:$PATH"
 
 cmake -S "$HERE" -B "$HERE/build" >/dev/null
 cmake --build "$HERE/build" -j4
-ls -l "$HERE/build/screen-recorder.vpk"
+ls -l "$HERE/build/recorder_app.suprx" "$HERE/build/recorder-test.vpk"

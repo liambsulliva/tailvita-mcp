@@ -1,4 +1,5 @@
-// runs inside the recorded app: copies its pictures and sound, codes both and writes the recording
+// an app loads this module to make itself recordable: it copies the app's pictures and sound,
+// codes both and writes the recording when the agent asks for one
 #include "encoder.h"
 #include "pack.h"
 #include "paths.h"
@@ -557,7 +558,7 @@ static const char *wait_for_stop(void)
             return "card_failed";
         if (second % 10 == 0 && !has_room())
             return "card_full";
-        if (take_text(APP_REQUEST_PATH, request, sizeof request) > 0) {
+        if (take_text(REQUEST_PATH, request, sizeof request) > 0) {
             char command[16];
             read_setting(request, "command", command, sizeof command);
             if (sceClibStrncmp(command, "stop", 5) == 0)
@@ -637,15 +638,17 @@ static int control_thread(SceSize size, void *arguments)
 {
     char line[64];
 
+    sceIoMkdir(DATA_FOLDER, 0777);
     sceClibMemset(audio_ports, 0, sizeof audio_ports);
     for (int port = 0; port < AUDIO_PORTS; port++)
         audio_ports[port].volume[0] = audio_ports[port].volume[1] = VOLUME_UNKNOWN;
     ring_lock = sceKernelCreateMutex("recorder_ring", SCE_KERNEL_ATTR_THREAD_PRIO, 0, NULL);
     sceClibSnprintf(line, sizeof line, "app: loaded, %d modules play sound\n", install_hooks());
     write_text(LOG_PATH, SCE_O_APPEND, line);
+    write_text(STATUS_PATH, SCE_O_TRUNC, "state=ready\n");
     for (;;) {
         char command[16];
-        if (take_text(APP_REQUEST_PATH, request, sizeof request) > 0 &&
+        if (take_text(REQUEST_PATH, request, sizeof request) > 0 &&
             read_setting(request, "command", command, sizeof command) && sceClibStrncmp(command, "start", 6) == 0)
             record();
         sceKernelDelayThread(1000 * 1000);

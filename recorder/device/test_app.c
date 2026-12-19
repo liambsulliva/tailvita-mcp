@@ -1,12 +1,12 @@
-// draws a numbered picture at every refresh and plays beeps, with the times of both in a log.
+// the Recorder Test app: loads the recorder as any app would, then draws a numbered picture at every refresh and plays beeps, with the times of both in a log.
 // The check on the computer finds a lost picture by its number.
-#include "test_pattern.h"
-
 #include "paths.h"
+#include "text.h"
 
 #include <psp2/audioout.h>
 #include <psp2/display.h>
 #include <psp2/io/fcntl.h>
+#include <psp2/kernel/modulemgr.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
@@ -18,6 +18,11 @@
 #define WIDTH 960
 #define HEIGHT 544
 #define BUFFERS 3
+#define TEST_BITS 20 // the picture number, drawn as black and white cells along the top
+#define TEST_CELL_WIDTH 48
+#define TEST_CELL_HEIGHT 48
+#define TEST_FLASH_PICTURES 120 // a white band and a beep start together this often
+#define TEST_FLASH_LENGTH 6
 #define SCENE_WIDTH 2048
 #define BAND_TOP 496
 #define LOG_BYTES (1024 * 1024)
@@ -126,7 +131,7 @@ static void draw(uint32_t *pixels, const uint32_t *scene, int number)
          number % TEST_FLASH_PICTURES < TEST_FLASH_LENGTH ? 0xFFFFFFFF : 0xFF000000);
 }
 
-void draw_test_pattern(int seconds)
+static void draw_test_pattern(int seconds)
 {
     uint32_t *buffers;
     const struct beeper *arguments[2] = { &beepers[0], &beepers[1] };
@@ -164,4 +169,15 @@ void draw_test_pattern(int seconds)
     }
     is_done = 1;
     sceKernelWaitThreadEnd(logger, NULL, NULL);
+}
+
+int main(void)
+{
+    char settings[64] = "";
+
+    sceKernelLoadStartModule("app0:recorder_app.suprx", 0, NULL, 0, NULL, NULL);
+    take_text(TEST_PATH, settings, sizeof settings);
+    draw_test_pattern(read_number(settings, "seconds", 60));
+    sceKernelExitProcess(0);
+    return 0;
 }

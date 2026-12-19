@@ -1,4 +1,4 @@
-// checks a recording of the bubble's test pattern, whose pictures carry their number
+// checks a recording of the Recorder Test app, whose pictures carry their number
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { convert } from "./convert.mts";
 
-const BITS = 20; // these match device/test_pattern.h
+const BITS = 20; // these match device/test_app.c
 const FLASH_PICTURES = 120;
 const BAND = 48 / 544;
 const SOUND_RATE = 48_000;

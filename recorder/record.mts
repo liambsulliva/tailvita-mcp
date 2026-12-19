@@ -23,21 +23,21 @@ export interface Device {
 }
 
 const DATA = "ux0:/data/screen-recorder";
-const BUBBLE = "TVIT00015";
+const TEST_APP = "TVIT00015";
 const PULL_LIMIT = 1_200_000_000; // about 10 minutes over Wi-Fi
-const ACTIVE = ["recording", "waiting", "loaded"];
 
 const USAGE = `Usage: node record.mts COMMAND
 
-  start [--title TITLE_ID] [--name NAME] [--size WIDTHxHEIGHT] [--rate 60|30] [--bits N] [--wait S] [--delay MS]
-                        record the running app; --wait waits for an app that isn't open yet
+  start [--name NAME] [--size WIDTHxHEIGHT] [--rate 60|30] [--bits N] [--wait S]
+                        record the running app, which must load recorder_app.suprx itself.
+                        --wait leaves the request for an app that opens in the next S seconds
   status                what the recorder is doing, with its loss counters
   stop                  end the recording and wait until the file is closed
   list                  recordings on the memory card
   pull NAME DIR [--slow-ok]   copy a recording to DIR/NAME, keeping parts that are already there
   check DIR             read a pulled recording and report every loss
   convert DIR [FILE.mp4]      write the MP4 and a JSON report
-  test [--seconds N]    open the bubble with its numbered test pattern
+  test [--seconds N]    open the Recorder Test app with its numbered pictures
   test-check DIR [LOG]  look for missing pictures and late sound in a recording of the test pattern`;
 
 const withFtp = async <Result,>(device: Device, use: (connection: Ftp) => Promise<Result>) => {
@@ -65,14 +65,17 @@ const readStatus = (device: Device): Promise<Settings> =>
 const isRequestTaken = (device: Device) =>
   withFtp(device, async (connection) => !(await device.listDir(connection, DATA)).some(([, name]) => name === "request"));
 
-const sendRequest = async (device: Device, settings: Record<string, string | number | undefined>) => {
+const sendRequest = async (device: Device, settings: Record<string, string | number | undefined>, seconds = 5) => {
   const lines = Object.entries(settings).filter(([, value]) => value !== undefined);
   await putText(device, "request", lines.map(([name, value]) => `${name}=${value}\n`).join(""));
-  for (let attempt = 0; attempt < 5; attempt++) {
+  const deadline = performance.now() + seconds * 1000;
+  while (performance.now() < deadline) {
     await delay(1000);
     if (await isRequestTaken(device)) return;
   }
-  throw new Error("Nothing took the request. Open the Screen Recorder bubble once after each restart of the Vita, then try again.");
+  // an app that opens later must not start recording on its own
+  await putText(device, "request", "command=cancel\n");
+  throw new Error("No app took the request. Open an app that loads recorder_app.suprx, such as Ghost Trick's debug build.");
 };
 
 const waitFor = async (device: Device, seconds: number, isDone: (status: Settings) => boolean) => {
@@ -87,36 +90,34 @@ const waitFor = async (device: Device, seconds: number, isDone: (status: Setting
 };
 
 export interface StartOptions {
-  title?: string;
   name?: string;
   size?: string;
   rate?: string;
   bits?: string;
   wait?: string;
-  delay?: string;
 }
 
-export const buildRequest = ({ title, name, size = "640x368", rate = "60", bits, wait, delay: pause }: StartOptions, now = new Date()) => {
+export const buildRequest = ({ name, size = "640x368", rate = "60", bits, wait }: StartOptions, now = new Date()) => {
   const [, width, height] = (/^(\d+)x(\d+)$/.exec(size) ?? []).map(Number);
   if (!width || width % 16 || height % 16 || width < 64 || width > 960 || height < 64 || height > 576)
     throw new Error("--size takes multiples of 16, from 64x64 to 960x576, such as 640x368.");
   if (!["30", "60"].includes(rate)) throw new Error("--rate takes 30 or 60.");
-  for (const [option, value] of Object.entries({ bits, wait, delay: pause }))
+  for (const [option, value] of Object.entries({ bits, wait }))
     if (value !== undefined && !/^\d{1,9}$/.test(value)) throw new Error(`--${option} takes a whole number.`);
-  const recording = name ?? `${title ?? "app"}-${now.toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}`;
+  const recording = name ?? `recording-${now.toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}`;
   if (!/^[\w.-]{1,60}$/.test(recording)) throw new Error("--name takes up to 60 letters, digits, dots, dashes and underscores.");
-  return { command: "start", name: recording, title, width, height, rate, bits, wait, delay: pause };
+  return { command: "start", name: recording, width, height, rate, bits };
 };
 
 export const start = async (device: Device, options: StartOptions) => {
   const request = buildRequest(options);
-  await sendRequest(device, request);
-  return waitFor(device, 20 + Number(options.wait ?? 0), ({ state, name }) => state === "recording" && name === request.name);
+  await sendRequest(device, request, Number(options.wait ?? 5));
+  return waitFor(device, 20, ({ state, name }) => state === "recording" && name === request.name);
 };
 
 export const stop = async (device: Device) => {
   await sendRequest(device, { command: "stop" });
-  return waitFor(device, 60, ({ state }) => !ACTIVE.includes(state));
+  return waitFor(device, 60, ({ state }) => state !== "recording");
 };
 
 const listRecordings = (device: Device) =>
@@ -173,8 +174,8 @@ const main = async (argv: string[]) => {
     args: argv,
     allowPositionals: true,
     options: {
-      title: { type: "string" }, name: { type: "string" }, size: { type: "string" }, rate: { type: "string" },
-      bits: { type: "string" }, wait: { type: "string" }, delay: { type: "string" }, seconds: { type: "string" },
+      name: { type: "string" }, size: { type: "string" }, rate: { type: "string" },
+      bits: { type: "string" }, wait: { type: "string" }, seconds: { type: "string" },
       "slow-ok": { type: "boolean" },
     },
   });
@@ -211,7 +212,7 @@ const main = async (argv: string[]) => {
       print(await pull(device, operands[0], operands[1], Boolean(values["slow-ok"]), print));
     else if (command === "test" && !operands.length) {
       await putText(device, "test", `seconds=${Number(values.seconds ?? 60)}\n`);
-      print((await device.launch(BUBBLE)).join(" "));
+      print((await device.launch(TEST_APP)).join(" "));
     } else throw new Error(USAGE);
   } finally {
     await device.dropRoute();
