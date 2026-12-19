@@ -1,6 +1,5 @@
 export const LAN_IP = '192.168.4.37';
 export const TAILNET_NAME = 'vita.tailnet-name.ts.net';
-export const TAILNET_IP = '100.64.0.7';
 export const SETUP_URL = `http://${LAN_IP}:8080`;
 export const SIGN_IN_URL = 'https://login.tailscale.com/a/1a2b3c4d5e6f';
 

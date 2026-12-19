@@ -20,13 +20,13 @@
 	};
 </script>
 
-<div class="flex items-start border border-line bg-card">
+<div class="flex items-start bg-card">
 	<pre
-		class="min-w-0 flex-1 px-4 py-3 text-meta leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap"><code
+		class="min-w-0 flex-1 px-3 py-2.5 text-small leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap"><code
 			>{text}</code
 		></pre>
 	<button
-		class="min-h-[44px] shrink-0 px-4 text-meta text-muted hover:text-fg"
+		class="min-h-[44px] shrink-0 px-3 text-small text-muted hover:text-fg"
 		aria-label="Copy {label}"
 		onclick={handleCopy}
 	>

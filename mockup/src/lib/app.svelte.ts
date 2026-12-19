@@ -1,4 +1,11 @@
-import { SETUP_URL, SIGN_IN_URL, isReadyToRestart, resetVita, vita } from './vita.svelte';
+import {
+	SETUP_URL,
+	SIGN_IN_URL,
+	TAILNET_NAME,
+	isReadyToRestart,
+	resetVita,
+	vita
+} from './vita.svelte';
 
 export type Button = 'up' | 'down' | 'cross' | 'circle' | 'ps';
 export type RowId = 'signin' | 'companion' | 'connect' | 'signout' | 'stop' | 'start' | 'restart';
@@ -27,21 +34,18 @@ class App {
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private afterSignIn: (() => void) | null = null;
 
-	status = $derived.by((): { title: string; note?: string } => {
-		if (!vita.isFirmwareSupported) return { title: "Firmware 3.74 isn't supported" };
-		if (vita.isUpdatePending) return { title: 'Restart the Vita to finish updating' };
-		if (!vita.isWifiOn) return { title: 'Wi-Fi is off' };
-		if (vita.service === 'failed')
-			return { title: "Tailnet MCP didn't start", note: 'Restart the Vita, then try again.' };
-		if (vita.service === 'stopped') return { title: 'Stopped' };
-		if (vita.service === 'starting') return { title: 'Connecting…' };
-		if (vita.hasExpired) return { title: 'Sign-in expired' };
-		if (!vita.isSignedIn) return { title: 'Signed out' };
-		if (vita.isOffline) return { title: 'Offline', note: "Tailscale doesn't answer." };
-		return { title: 'Connected' };
+	status = $derived.by((): string => {
+		if (!vita.isFirmwareSupported) return "Firmware 3.74 isn't supported";
+		if (vita.isUpdatePending) return 'Restart the Vita to finish updating';
+		if (!vita.isWifiOn) return 'Wi-Fi is off';
+		if (vita.service === 'failed') return "Didn't start, so restart the Vita and try again";
+		if (vita.service === 'stopped') return 'Stopped';
+		if (vita.service === 'starting') return 'Connecting…';
+		if (vita.hasExpired) return 'Sign-in expired';
+		if (!vita.isSignedIn) return 'Signed out';
+		if (vita.isOffline) return "Tailscale doesn't answer";
+		return `Connected, ${TAILNET_NAME}`;
 	});
-
-	isConnected = $derived(this.status.title === 'Connected');
 
 	rows = $derived.by((): Row[] => {
 		if (!vita.isFirmwareSupported) return [];

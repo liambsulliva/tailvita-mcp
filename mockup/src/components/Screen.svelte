@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { app } from '../lib/app.svelte';
-	import { TAILNET_IP, TAILNET_NAME, vita } from '../lib/vita.svelte';
+	import { vita } from '../lib/vita.svelte';
 	import Dialog from './Dialog.svelte';
 </script>
 
@@ -15,24 +15,15 @@
 			</button>
 		</div>
 	{:else}
-		<div class="flex h-[48px] shrink-0 items-end border-b border-line px-6 pb-3">
-			<h1 class="text-title leading-none font-bold tracking-[-0.03em]">Tailnet MCP</h1>
+		<div class="flex h-[48px] shrink-0 items-center justify-between border-b border-line px-6">
+			<h1 class="text-body font-bold">Tailnet MCP</h1>
+			<p class="text-meta text-muted" role="status">{app.status}</p>
 		</div>
-		<div class="flex h-[152px] shrink-0 flex-col justify-center gap-2 px-6" aria-live="polite">
-			<p class="text-display leading-none font-bold tracking-[-0.03em]">{app.status.title}</p>
-			{#if app.isConnected}
-				<p class="flex items-baseline gap-4 text-body">
-					{TAILNET_NAME} <span class="text-meta text-muted">{TAILNET_IP}</span>
-				</p>
-			{:else if app.status.note}
-				<p class="text-body text-muted">{app.status.note}</p>
-			{/if}
-		</div>
-		<ul class="flex-1 {app.rows.length ? 'border-t border-line' : ''}">
+		<ul class="flex-1">
 			{#each app.rows as row, i (row.id)}
 				<li>
 					<button
-						class="flex h-[52px] w-full items-center justify-between px-6 text-left text-body {app.index ===
+						class="flex h-[44px] w-full items-center justify-between px-6 text-left text-body {app.index ===
 						i
 							? 'bg-hover'
 							: 'hover:bg-hover/50'}"
@@ -43,7 +34,7 @@
 					>
 						{row.label}
 						{#if row.value}
-							<span class="text-meta {row.value === 'Off' ? 'text-muted' : 'font-bold'}">
+							<span class="text-meta text-muted">
 								{row.value}
 							</span>
 						{/if}
