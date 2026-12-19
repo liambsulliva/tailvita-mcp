@@ -38,7 +38,7 @@ agent on liams-nas ── dotagents bin/vita ──┬── LAN 10.0.0.151 ─�
 
 ### Live capture
 
-`stream.mts` reads the capture port over and over. It writes the JPEGs to stdout as MJPEG and one JSON line for each frame to stderr. It needs Node 24 and dotagents' `bin/vita.mts`, and the Tailnet Daemon must be running on the Vita.
+`stream.mts` streams video of the Vita's screen, and is purpose-built for [GPT-6.3 Astra's video analysis tool](https://developers.openai.com/api/docs/guides/tools-video-understanding), `video_read`. It reads the capture port over and over. It writes the JPEGs to stdout as MJPEG and one JSON line for each frame to stderr. It needs Node 24 and dotagents' `bin/vita.mts`, and the Tailnet Daemon must be running on the Vita.
 
 ```sh
 node stream.mts 20 > clip.mjpeg 2> frames.jsonl   # 20 frames
@@ -60,6 +60,27 @@ In each JSON line, `offset` and `bytes` locate the frame in stdout. `requested` 
 After the first frame, a request that is refused, times out or brings a cut-off picture is tried again for 3 minutes. That covers the tailnet forwarder holding its one capture slot, and a stalled daemon, which ends itself after 45 s and is started again by its watchdog. Cut-off pictures are never written. A failure on the first frame ends the stream at once.
 
 Tests, with no Vita needed: `~/.dotagents/bin/mac-run node --test stream.test.mts follow.test.mts`.
+
+#### Making a clip for GPT-6.3 Astra
+
+MJPEG is JPEGs one after another, with no timestamps. Converted directly, ffmpeg assumes 25 frames a second and the clip plays far too fast. These commands take each frame's time from `received` in `frames.jsonl` and write an MP4 that runs at the speed of the capture. Run them in the folder that holds `clip.mjpeg` and `frames.jsonl`.
+
+```sh
+mkdir frames
+ffmpeg -f mjpeg -i clip.mjpeg -c copy -start_number 0 frames/%d.jpg
+node -e '
+const lines = require("fs").readFileSync("frames.jsonl", "utf8").split("\n");
+const rows = lines.filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
+rows.forEach(({ frame, received }, i) => {
+  const next = rows[i + 1]?.received ?? received + 1000;
+  console.log(`file frames/${frame}.jpg\nduration ${(next - received) / 1000}`);
+});' > frames.txt
+ffmpeg -f concat -i frames.txt -vf fps=10 -c:v libx264 -pix_fmt yuv420p clip.mp4
+```
+
+Upload `clip.mp4` and ask Astra for timestamps. Second 0 of the clip is the first frame's `received` time, so add a clip timestamp, in milliseconds, to it to find the matching moment in a game log. Clip times are rounded to 0.1 s, and each picture was taken up to one request earlier, between `requested` and `received`.
+
+The clip is 10 frames a second only because it repeats each picture until the next one arrives. Reading it at more than 2 frames a second shows Astra little or nothing new, and anything that happens between two pictures is missing. The clip has no sound.
 
 ### Following files while a game writes them
 
