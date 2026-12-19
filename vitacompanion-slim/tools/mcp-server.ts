@@ -11,10 +11,10 @@ const SERVER_NAME = "vitacompanion";
 const SERVER_VERSION = "0.1.0";
 const PROTOCOL_VERSION = "2025-06-18";
 // VITA_HOST pins one address. Without it every call picks the route: the Vita on this
-// machine's local network first, the tailnet only when it isn't there.
+// machine's local network first, and VITA_TAILNET_HOST, where it is set, when it isn't there.
 const FORCED_HOST = process.env.VITA_HOST ?? "";
-const LAN_HOST = process.env.VITA_LAN_HOST ?? "10.0.0.151";
-const TAILNET_HOST = process.env.VITA_TAILNET_HOST ?? "100.96.148.83";
+const LAN_HOST = process.env.VITA_LAN_HOST ?? "";
+const TAILNET_HOST = process.env.VITA_TAILNET_HOST ?? "";
 const FTP_PORT = Number(process.env.VITA_FTP_PORT ?? "1337");
 const COMMAND_PORT = Number(process.env.VITA_COMMAND_PORT ?? "1338");
 const DEFAULT_SRC_VITA = process.env.VITA_SRC_VITA ?? "";
@@ -43,7 +43,7 @@ function expandUser(path: string): string {
 /** Where the Vita is, as [name, host], kept for ROUTE_SECONDS. A network searched without
  * finding it is searched again after SWEEP_AGAIN_SECONDS, or by vita_status. */
 class Route {
-  private readonly known = [LAN_HOST];
+  private readonly known = LAN_HOST ? [LAN_HOST] : [];
   private readonly swept = new Map<string, number>();
   private picked: [string, string] | null = null;
   private until = 0;
@@ -59,6 +59,10 @@ class Route {
       if (found.network) this.swept.delete(found.network);
       if (!this.known.includes(found.host)) this.known.unshift(found.host);
       this.picked = ["lan", found.host];
+    } else if (!TAILNET_HOST) {
+      throw new Error(
+        "the Vita isn't on this machine's local network. To reach it from elsewhere, set VITA_TAILNET_HOST to its tailnet name.",
+      );
     } else {
       this.picked = ["tailnet", TAILNET_HOST];
     }
@@ -410,11 +414,7 @@ function srcVitaOf(args: Arguments): string {
   return folder;
 }
 
-async function run(command: string[], folder: string, seconds: number, environment: Record<string, string> = {}): Promise<string> {
-  return runProcess(command, folder, seconds, { VITA_HOST: await vitaHost(), ...environment });
-}
-
-function runProcess(command: string[], folder: string, seconds: number, environment: Record<string, string>): Promise<string> {
+function run(command: string[], folder: string, seconds: number, environment: Record<string, string> = {}): Promise<string> {
   return new Promise((done, fail) => {
     const child = spawn(command[0], command.slice(1), {
       cwd: folder,
@@ -441,10 +441,12 @@ function runProcess(command: string[], folder: string, seconds: number, environm
   });
 }
 
-function loopAction(args: Arguments): Promise<string> {
+async function loopAction(args: Arguments): Promise<string> {
   const folder = srcVitaOf(args);
   const extra = Array.isArray(args.arguments) ? args.arguments.map(String) : [];
-  return run([PYTHON, "-I", join("tools", "vita_loop.py"), String(args.action), ...extra], folder, LOOP_SECONDS);
+  return run([PYTHON, "-I", join("tools", "vita_loop.py"), String(args.action), ...extra], folder, LOOP_SECONDS, {
+    VITA_HOST: await vitaHost(),
+  });
 }
 
 function build(args: Arguments): Promise<string> {
@@ -481,7 +483,7 @@ async function imageOf(args: Arguments): Promise<Content> {
   try {
     const png = join(work, "shot.png");
     const width = Math.trunc(Number(args.width ?? 960));
-    const outcome = await run(["magick", expandUser(String(args.path)), "-resize", `${width}>`, png], work, 60, {});
+    const outcome = await run(["magick", expandUser(String(args.path)), "-resize", `${width}>`, png], work, 60);
     if (!outcome.startsWith("exit 0\n")) throw new Error("magick failed: " + outcome);
     return { type: "image", data: readFileSync(png).toString("base64"), mimeType: "image/png" };
   } finally {
