@@ -6,52 +6,123 @@
 <title>Connect a computer</title>
 <link rel="icon" href="data:,">
 <style>
-:root{--bg:#0f0f0f;--fg:#fff;--muted:#b5b5b5;--card:#151515;color-scheme:dark}
-@media(prefers-color-scheme:light){:root{--bg:#fff;--fg:#000;--muted:#3a3a3a;--card:#f0f0f0;color-scheme:light}}
+:root{--bg:#0f0f0f;--fg:#fff;--muted:#b5b5b5;--card:#181818;--line:#2c2c2c;color-scheme:dark}
+@media(prefers-color-scheme:light){:root{--bg:#fff;--fg:#000;--muted:#3a3a3a;--card:#f3f3f3;--line:#ddd;color-scheme:light}}
 *{box-sizing:border-box;margin:0;padding:0}
 [hidden]{display:none!important}
 body{background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif;-webkit-text-size-adjust:100%}
-main{max-width:560px;margin:0 auto;padding:24px 16px}
-header{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;justify-content:space-between;column-gap:16px;padding:8px 0;background:var(--bg)}
+main{max-width:560px;margin:0 auto;padding:20px 16px 40px}
+header{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;column-gap:12px;padding:10px 0 12px;background:var(--bg);border-bottom:1px solid var(--line)}
 h1,h2{font-size:15px}
 a{color:inherit}
-ol{list-style:none}
-ol>li{display:grid;grid-template-columns:24px minmax(0,1fr);padding:12px 0}
-ol>li>span,.muted{color:var(--muted)}
+.muted{color:var(--muted)}
+.card{margin-top:16px;padding:14px;background:var(--card);border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column;gap:10px}
+.tabs{display:inline-flex;align-self:flex-start;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.tabs button{min-height:38px;padding:0 14px;border:0;background:none;color:var(--muted);font:inherit;font-size:14px;cursor:pointer}
+.tabs button[aria-pressed="true"]{background:var(--fg);color:var(--bg);font-weight:600}
+.actions{display:flex;flex-wrap:wrap;gap:8px}
+.btn{min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.btn.primary{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+ol{list-style:none;margin-top:16px}
+ol>li{display:grid;grid-template-columns:26px minmax(0,1fr);padding:14px 0;border-bottom:1px solid var(--line)}
+ol>li:last-child{border-bottom:0}
+ol>li>span{color:var(--muted);font-weight:600}
 ol>li>div{display:flex;flex-direction:column;gap:8px;min-width:0}
-h2{display:flex;justify-content:space-between;gap:16px}
-h2 small{font-size:15px;font-weight:400;color:var(--muted)}
-.copy{display:flex;align-items:flex-start;background:var(--card)}
-pre{flex:1;min-width:0;padding:10px 12px;font-size:13px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
-button{min-height:44px;border:0;background:none;color:var(--muted);font:inherit;cursor:pointer}
-button:hover{color:var(--fg)}
-.copy button{flex-shrink:0;padding:0 12px;font-size:13px}
+h2{display:flex;justify-content:space-between;gap:12px}
+h2 small{font-size:14px;font-weight:400;color:var(--muted)}
+.copy{display:flex;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+pre{flex:1;min-width:0;padding:10px 12px;font-size:13px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.copy button{flex-shrink:0;min-height:44px;padding:0 12px;border:0;background:none;color:var(--muted);font:inherit;font-size:13px;cursor:pointer}
+.copy button:hover{color:var(--fg)}
 </style>
 </head>
 <body>
 <main>
 <header><h1>Connect a computer</h1><p id="status" class="muted" role="status">Vita connected</p></header>
+
+<section class="card" aria-label="Send to your computer">
+<h2>Send this to your computer</h2>
+<div class="tabs" role="group" aria-label="Phone platform">
+<button id="tab-ios" type="button" aria-pressed="true">iOS</button>
+<button id="tab-android" type="button" aria-pressed="false">Android</button>
+</div>
+<p id="tip-ios" class="muted">Tap Share to AirDrop this page to your Mac, or Copy setup and paste it with Universal Clipboard.</p>
+<p id="tip-android" class="muted" hidden>Tap Share to send this link with Quick Share, or Copy setup to message it to your computer.</p>
+<div class="actions">
+<button id="share" type="button" class="btn primary" hidden>Share to computer</button>
+<button id="copy-all" type="button" class="btn">Copy setup</button>
+</div>
+</section>
+
 <ol>
-<li><span>1</span><div><h2>Share VitaCompanion<small id="shared" hidden>Done</small></h2>
-<p>Turn it on in Tailnet MCP, and open the app once after each restart.</p></div></li>
-<li><span>2</span><div><h2>Put the computer on your tailnet</h2>
-<p><a href="https://tailscale.com/download">Install Tailscale</a></p></div></li>
-<li><span>3</span><div><h2>Get the MCP server</h2>
-<div class="copy"><pre><code>git clone https://github.com/liambsulliva/tailvita-mcp</code></pre><button aria-label="Copy the clone command">Copy</button></div>
-<p>It needs Node 22.18 or newer.</p></div></li>
-<li><span>4</span><div><h2>Add it to your agent's MCP settings</h2>
-<div class="copy"><pre><code id="mcp"></code></pre><button aria-label="Copy the MCP settings">Copy</button></div></div></li>
+<li><span>1</span><div><h2>On the Vita: share VitaCompanion<small id="shared" hidden>Done</small></h2>
+<p>Turn on VitaCompanion over Tailnet in Tailnet MCP, and open the app once after each restart.</p></div></li>
+
+<li><span>2</span><div><h2>On your computer: join your tailnet</h2>
+<p><a href="https://tailscale.com/download">Install Tailscale</a> and sign in to the same tailnet. Your Vita address is below.</p>
+<div class="copy"><pre><code id="host"></code></pre><button type="button" aria-label="Copy the Vita tailnet address">Copy</button></div></div></li>
+
+<li><span>3</span><div><h2>On your computer: get the MCP server</h2>
+<div class="copy"><pre><code>git clone https://github.com/liambsulliva/tailvita-mcp</code></pre><button type="button" aria-label="Copy the clone command">Copy</button></div>
+<p>Needs Node 22.18 or newer.</p></div></li>
+
+<li><span>4</span><div><h2>On your computer: add to MCP settings</h2>
+<div class="copy"><pre><code id="mcp"></code></pre><button type="button" aria-label="Copy the MCP settings">Copy</button></div></div></li>
 </ol>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
+let currentHost = 'vita.tailnet-name.ts.net';
+let currentMcp = '';
+
+const setPlatform = (os) => {
+	const isIos = os === 'ios';
+	$('tab-ios').setAttribute('aria-pressed', String(isIos));
+	$('tab-android').setAttribute('aria-pressed', String(!isIos));
+	$('tip-ios').hidden = !isIos;
+	$('tip-android').hidden = isIos;
+};
+
+$('tab-ios').onclick = () => setPlatform('ios');
+$('tab-android').onclick = () => setPlatform('android');
+setPlatform(/Android/i.test(navigator.userAgent) ? 'android' : 'ios');
+
+const copyText = (text, btn, idle) => {
+	const field = document.createElement('textarea');
+	field.value = text;
+	field.style.position = 'fixed';
+	document.body.append(field);
+	field.select();
+	if (document.execCommand('copy')) btn.textContent = 'Copied';
+	field.remove();
+	setTimeout(() => (btn.textContent = idle), 1500);
+};
+
+const bundle = () =>
+	`Connect PS Vita (${currentHost})\n\n` +
+	`1. Install Tailscale: https://tailscale.com/download\n` +
+	`2. Clone: git clone https://github.com/liambsulliva/tailvita-mcp\n` +
+	`3. MCP settings:\n${currentMcp}\n`;
+
+if (navigator.share) {
+	$('share').hidden = false;
+	$('share').onclick = async () => {
+		try {
+			await navigator.share({ title: 'Connect PS Vita', text: bundle(), url: location.href });
+		} catch {}
+	};
+}
+
+$('copy-all').onclick = () => copyText(bundle(), $('copy-all'), 'Copy setup');
 
 const show = (s) => {
 	$('shared').hidden = !s.shared;
+	currentHost = s.name || 'vita.tailnet-name.ts.net';
+	$('host').textContent = currentHost;
 	const args = ['/path/to/tailvita-mcp/vitacompanion-slim/tools/mcp-server.ts'];
-	const env = { VITA_TAILNET_HOST: s.name || 'vita.tailnet-name.ts.net' };
-	const mcp = JSON.stringify({ mcpServers: { vita: { command: 'node', args, env } } }, null, 2);
-	if ($('mcp').textContent !== mcp) $('mcp').textContent = mcp;
+	const env = { VITA_TAILNET_HOST: currentHost };
+	currentMcp = JSON.stringify({ mcpServers: { vita: { command: 'node', args, env } } }, null, 2);
+	if ($('mcp').textContent !== currentMcp) $('mcp').textContent = currentMcp;
 };
 
 const poll = async () => {
@@ -70,18 +141,8 @@ const poll = async () => {
 	setTimeout(poll, 3000);
 };
 
-// the clipboard API needs HTTPS, which this page doesn't have
 for (const button of document.querySelectorAll('.copy button')) {
-	button.onclick = () => {
-		const field = document.createElement('textarea');
-		field.value = button.previousElementSibling.textContent;
-		field.style.position = 'fixed';
-		document.body.append(field);
-		field.select();
-		if (document.execCommand('copy')) button.textContent = 'Copied';
-		field.remove();
-		setTimeout(() => (button.textContent = 'Copy'), 1500);
-	};
+	button.onclick = () => copyText(button.previousElementSibling.textContent, button, 'Copy');
 }
 
 show({ shared: false, name: '' });
