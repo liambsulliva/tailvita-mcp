@@ -33,8 +33,27 @@ mod ffi {
         pub fn mallinfo() -> MallInfo;
         pub fn sceKernelPowerTick(tick_type: i32) -> i32;
         pub fn sceKernelGetFreeMemorySize(info: *mut SceKernelFreeMemorySizeInfo) -> i32;
+        pub fn sceKernelExitProcess(status: i32) -> i32;
     }
     pub const SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND: i32 = 1;
+}
+
+/// End the process directly through the kernel, skipping newlib's exit
+/// destructors so worker threads cannot fault on a freed heap.
+#[cfg(target_os = "vita")]
+pub fn exit_process(code: i32) -> ! {
+    // SAFETY: plain syscall with an integer exit status.
+    unsafe {
+        ffi::sceKernelExitProcess(code);
+    }
+    loop {
+        std::hint::spin_loop();
+    }
+}
+
+#[cfg(not(target_os = "vita"))]
+pub fn exit_process(code: i32) -> ! {
+    std::process::exit(code);
 }
 
 /// Reset the auto-suspend timer. Call at least every few seconds.

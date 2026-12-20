@@ -324,7 +324,7 @@ fn run(loaded: Result<(ListenerConfig, bool), config::LoadError>) {
             error!(quiet_secs = quiet.as_secs(), "listener.accept.stalled: no tailnet connection can be accepted; exiting");
             vita_log::flush();
             thread::sleep(Duration::from_millis(300));
-            std::process::exit(1);
+            sys::exit_process(1);
         }
         #[cfg(not(feature = "daemon"))]
         match stalled {
@@ -394,7 +394,7 @@ fn end_on_purpose() -> ! {
     vita_log::flush();
     // Long enough for the answer to POST /stop to leave.
     thread::sleep(Duration::from_millis(300));
-    std::process::exit(0);
+    sys::exit_process(0);
 }
 
 /// Forget apps that were closed without a goodbye, and their forwards.
