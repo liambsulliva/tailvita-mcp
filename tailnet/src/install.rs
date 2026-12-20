@@ -1,4 +1,4 @@
-//! Downloads and installs pinned VitaCompanion 1.12 plugins into `ur0:tai`
+//! Downloads and installs pinned VitaCompanion 1.08 plugins into `ur0:tai`
 //! and registers them in the active taiHEN config.
 
 use std::io::{Read, Write};
@@ -18,16 +18,16 @@ use vita_log::{info, warn};
 use crate::hub::Hub;
 use crate::tai;
 
-pub const VERSION: &str = "1.12";
+pub const VERSION: &str = "1.08";
 
-const USER_URL: &str = "https://github.com/devnoname120/vitacompanion/releases/download/1.12/vitacompanion.suprx";
-const USER_SIZE: usize = 46_561;
-const USER_SHA256: &str = "cfd9cde0f4f469431c9c0f0b66ce726c7353ba12044421644b13eac45101322d";
+const USER_URL: &str = "https://github.com/devnoname120/vitacompanion/releases/download/1.08/vitacompanion.suprx";
+const USER_SIZE: usize = 44_680;
+const USER_SHA256: &str = "88e212423c8594dc0509e62d0a11ed1569750d2b759cc88bd1af814da630d085";
 
 const KERNEL_URL: &str =
-    "https://github.com/devnoname120/vitacompanion/releases/download/1.12/vitacompanion_kernel.skprx";
+    "https://github.com/devnoname120/vitacompanion/releases/download/1.08/vitacompanion_kernel.skprx";
 const KERNEL_SIZE: usize = 8_415;
-const KERNEL_SHA256: &str = "dd3d16dc6623ad37f8b59d5c638e276920acd7083b4c1b3a85a9f657d4b1f6db";
+const KERNEL_SHA256: &str = "3f83ea22fe2435604d1b86ee67b8e9a2c52bf627000af44a7c9aeadc8bdbbb5b";
 
 const IO_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_REDIRECTS: usize = 5;
@@ -211,8 +211,20 @@ pub fn run(hub: &Hub, fetch: Fetcher) {
 }
 
 fn write_atomic(dir: &Path, name: &str, data: &[u8]) -> Result<(), String> {
-    let tmp = dir.join(format!("{name}.tmp"));
     let dst = dir.join(name);
+    if let Ok(existing) = vita_fs::read(&dst) {
+        let bak_tmp = dir.join(format!("{name}.bak.tmp"));
+        let bak = dir.join(format!("{name}.bak"));
+        if let Err(e) = vita_fs::write(&bak_tmp, &existing) {
+            let _ = vita_fs::remove_file(&bak_tmp);
+            return Err(format!("couldn't back up {name}: {e}"));
+        }
+        if let Err(e) = vita_fs::rename(&bak_tmp, &bak) {
+            let _ = vita_fs::remove_file(&bak_tmp);
+            return Err(format!("couldn't save backup of {name}: {e}"));
+        }
+    }
+    let tmp = dir.join(format!("{name}.tmp"));
     if let Err(e) = vita_fs::write(&tmp, data) {
         let _ = vita_fs::remove_file(&tmp);
         return Err(format!("couldn't write {name}: {e}"));
@@ -220,6 +232,10 @@ fn write_atomic(dir: &Path, name: &str, data: &[u8]) -> Result<(), String> {
     if let Err(e) = vita_fs::rename(&tmp, &dst) {
         let _ = vita_fs::remove_file(&tmp);
         return Err(format!("couldn't install {name}: {e}"));
+    }
+    let readback = vita_fs::read(&dst).map_err(|e| format!("couldn't verify {name}: {e}"))?;
+    if readback != data {
+        return Err(format!("read-back mismatch for {name}"));
     }
     Ok(())
 }

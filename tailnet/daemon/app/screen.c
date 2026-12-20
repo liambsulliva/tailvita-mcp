@@ -333,7 +333,7 @@ static void dot_mark(int x, int y)
 static void install_dialog(const Dialog *d, const State *s)
 {
     static const char *const labels[INSTALL_STEP_COUNT] = {
-        "1. Download VitaCompanion 1.12",
+        "1. Download VitaCompanion 1.08",
         "2. Copy it to ur0:tai",
         "3. Add it to the taiHEN config",
         "4. Restart the Vita",

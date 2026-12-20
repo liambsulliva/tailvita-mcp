@@ -118,7 +118,7 @@ static void test_json(void)
 {
     const char *j = "{\"version\":\"1.0.0\",\"api\":2,\"companion\":{\"running\":true,\"version\":\"1.08\",\"shared\":false,"
                     "\"ports\":\"closed\"},\"setup\":{\"config\":\"missing\",\"files\":\"unknown\",\"step\":\"installing\",\"url\":"
-                    "\"http://192.0.2.7:8080\",\"install\":{\"version\":\"1.12\",\"state\":\"failed\",\"steps\":["
+                    "\"http://192.0.2.7:8080\",\"install\":{\"version\":\"1.08\",\"state\":\"failed\",\"steps\":["
                     "{\"id\":\"download\",\"state\":\"done\",\"error\":null},"
                     "{\"id\":\"copy\",\"state\":\"failed\",\"error\":\"disk full\"},"
                     "{\"id\":\"config\",\"state\":\"waiting\",\"error\":null},"

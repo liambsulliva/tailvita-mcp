@@ -296,7 +296,7 @@ ports open once an app has started the service.
 
 ## VitaCompanion setup
 
-The service installs VitaCompanion 1.12 itself and serves the "Connect a computer" page, so both apps drive the same flow.
+The service installs VitaCompanion 1.08 itself and serves the "Connect a computer" page, so both apps drive the same flow.
 
 | Request | Answer |
 | --- | --- |
@@ -309,7 +309,7 @@ While an install runs or after it finishes or fails, `setup.install` holds:
 
 ```json
 {
-  "version": "1.12",
+  "version": "1.08",
   "state": "running",
   "steps": [
     {"id": "download", "state": "done", "detail": null, "error": null},
@@ -322,7 +322,7 @@ While an install runs or after it finishes or fails, `setup.install` holds:
 
 - `install.state` is `running`, `ready` (steps 1 to 3 done, waiting for a restart), `done` (VitaCompanion is running), or `failed`.
 - Each step's `state` is `waiting`, `running`, `done`, or `failed`. A `failed` step has a short plain reason in `error` and stops the run; calling `POST /setup/install` again retries from step 1.
-- Pinned release: `vitacompanion.suprx` (46,561 bytes) and `vitacompanion_kernel.skprx` (8,415 bytes) from devnoname120's `1.12` GitHub release, verified by size and SHA-256 in memory before anything is written.
+- Pinned release: `vitacompanion.suprx` (44,680 bytes) and `vitacompanion_kernel.skprx` (8,415 bytes) from devnoname120's `1.08` GitHub release, verified by size and SHA-256 in memory before anything is written, and read back after writing to verify on disk. Existing plugins are backed up to `.bak` before overwriting.
 - Copy and config writes go to a `.tmp` file and rename into place. The config step edits `ux0:tai/config.txt` when it exists and `ur0:tai/config.txt` otherwise, saves `config.txt.bak` next to it first, adds only missing lines under `*KERNEL` and `*main` without removing or reordering others, and fails if neither config file exists.
 
 The progress is one word in `ux0:data/tailnet-listener/setup`. Only the
