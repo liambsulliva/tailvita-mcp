@@ -314,6 +314,22 @@ static void text_dialog(const Dialog *d)
     hints(x + PAD_X, y + h - FOOTER_H / 2 - 1, d);
 }
 
+/* A small filled white dot for a completed install step, centered at (x+5, y). */
+static void dot_mark(int x, int y)
+{
+    if (y + 4 < g_top || y - 4 >= g_top + STRIP_H)
+        return;
+    for (int j = -4; j <= 4; j++)
+        for (int i = -4; i <= 4; i++) {
+            int hits = 0;
+            for (int s = 0; s < 16; s++) {
+                int u = i * 8 + (s % 4) * 2 - 3, v = j * 8 + (s / 4) * 2 - 3;
+                hits += (u * u + v * v <= 26 * 26);
+            }
+            put(x + 5 + i, y + j, FG, hits * 255 / 16);
+        }
+}
+
 static void install_dialog(const Dialog *d, const State *s)
 {
     static const char *const labels[INSTALL_STEP_COUNT] = {
@@ -323,40 +339,42 @@ static void install_dialog(const Dialog *d, const State *s)
         "4. Restart the Vita",
     };
     static const char *const spin_chars[4] = { "|", "/", "-", "\\" };
-    int w = 640, h = 296;
+    int w = 680, h = 340;
     int x = (SCREEN_W - w) / 2;
     int y = (SCREEN_H - h) / 2;
-    int cy = y + 64;
+    int pad = 28;
+    int cy = y + 74;
 
     frame(x, y, w, h);
-    text_at(x + PAD_X, y + 33, d->title, HEADING, 1, FG, w - 2 * PAD_X);
+    text_at(x + pad, y + 36, d->title, HEADING, 1, FG, w - 2 * pad);
     for (int i = 0; i < INSTALL_STEP_COUNT; i++) {
         InstallStepState st = s->install_steps[i].state;
-        const char *glyph_str = " ";
         uint32_t col = MUTED;
         int is_bold = 0;
         if (st == ISTEP_DONE) {
-            fill(x + 1, cy - 18, w - 2, 36, HOVER, 255);
-            glyph_str = "+";
+            dot_mark(x + pad, cy);
             col = FG;
             is_bold = 1;
         } else if (st == ISTEP_RUNNING) {
-            glyph_str = spin_chars[g_spin % 4];
+            text_at(x + pad, cy, spin_chars[g_spin % 4], BODY, 0, FG, 24);
             col = FG;
         } else if (st == ISTEP_FAILED) {
-            glyph_str = "x";
+            text_at(x + pad, cy, "x", BODY, 1, FG, 24);
             col = FG;
             is_bold = 1;
         }
-        text_at(x + PAD_X, cy, glyph_str, BODY, is_bold, col, 24);
-        text_at(x + PAD_X + 26, cy, labels[i], BODY, is_bold, col, w - 2 * PAD_X - 26);
-        cy += 38;
-        if (st == ISTEP_FAILED && s->install_steps[i].error[0]) {
-            text_at(x + PAD_X + 26, cy - 8, s->install_steps[i].error, META, 0, MUTED, w - 2 * PAD_X - 26);
-            cy += 22;
+        text_at(x + pad + 28, cy, labels[i], BODY, is_bold, col, w - 2 * pad - 28);
+        if (st == ISTEP_RUNNING && s->install_steps[i].detail[0]) {
+            text_at(x + pad + 28, cy + 22, s->install_steps[i].detail, META, 0, MUTED, w - 2 * pad - 28);
+            cy += 58;
+        } else if (st == ISTEP_FAILED && s->install_steps[i].error[0]) {
+            text_at(x + pad + 28, cy + 22, s->install_steps[i].error, META, 0, MUTED, w - 2 * pad - 28);
+            cy += 58;
+        } else {
+            cy += 44;
         }
     }
-    hints(x + PAD_X, y + h - FOOTER_H / 2 - 1, d);
+    hints(x + pad, y + h - FOOTER_H / 2 - 1, d);
 }
 
 static void draw_strip(const Ui *ui)

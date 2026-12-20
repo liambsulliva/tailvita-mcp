@@ -312,10 +312,10 @@ While an install runs or after it finishes or fails, `setup.install` holds:
   "version": "1.12",
   "state": "running",
   "steps": [
-    {"id": "download", "state": "done", "error": null},
-    {"id": "copy", "state": "running", "error": null},
-    {"id": "config", "state": "waiting", "error": null},
-    {"id": "restart", "state": "waiting", "error": null}
+    {"id": "download", "state": "done", "detail": null, "error": null},
+    {"id": "copy", "state": "running", "detail": "Writing ur0:tai/vitacompanion.suprx", "error": null},
+    {"id": "config", "state": "waiting", "detail": null, "error": null},
+    {"id": "restart", "state": "waiting", "detail": null, "error": null}
   ]
 }
 ```

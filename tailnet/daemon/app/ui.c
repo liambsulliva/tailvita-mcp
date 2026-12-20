@@ -56,6 +56,7 @@ int state_parse(const char *json, State *out)
                     if (strcmp(word, istep_states[i]) == 0)
                         s.install_steps[k].state = (InstallStepState)i;
             }
+            json_str(elem, "detail", s.install_steps[k].detail, sizeof s.install_steps[k].detail);
             json_str(elem, "error", s.install_steps[k].error, sizeof s.install_steps[k].error);
         }
     }

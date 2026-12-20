@@ -30,6 +30,7 @@ typedef enum { ISTEP_WAITING, ISTEP_RUNNING, ISTEP_DONE, ISTEP_FAILED } InstallS
 
 typedef struct {
     InstallStepState state;
+    char detail[96];
     char error[96];
 } InstallStep;
 

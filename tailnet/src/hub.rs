@@ -301,12 +301,21 @@ impl Hub {
         (self.places.ur0_tai.clone(), self.places.ux0_tai.clone())
     }
 
-    pub fn advance_install_step(&self, done_idx: usize, next_idx: usize) {
+    pub fn set_install_detail(&self, idx: usize, detail: &str) {
+        let mut g = self.lock();
+        if let Some(i) = g.install.as_mut() {
+            i.steps[idx].detail = Some(detail.into());
+        }
+    }
+
+    pub fn advance_install_step(&self, done_idx: usize, next_idx: usize, next_detail: &str) {
         let mut g = self.lock();
         if let Some(i) = g.install.as_mut() {
             i.steps[done_idx].state = StepState::Done;
+            i.steps[done_idx].detail = None;
             i.steps[done_idx].error = None;
             i.steps[next_idx].state = StepState::Running;
+            i.steps[next_idx].detail = Some(next_detail.into());
             i.steps[next_idx].error = None;
         }
     }
@@ -316,6 +325,7 @@ impl Hub {
         if let Some(i) = g.install.as_mut() {
             i.state = InstallState::Failed;
             i.steps[idx].state = StepState::Failed;
+            i.steps[idx].detail = None;
             i.steps[idx].error = Some(error);
         }
         g.checked_at = None;
@@ -325,6 +335,7 @@ impl Hub {
         let mut g = self.lock();
         if let Some(i) = g.install.as_mut() {
             i.steps[2].state = StepState::Done;
+            i.steps[2].detail = None;
             i.steps[2].error = None;
             i.state = InstallState::Ready;
         }

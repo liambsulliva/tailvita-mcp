@@ -76,6 +76,7 @@ impl InstallState {
 pub struct StepProgress {
     pub id: &'static str,
     pub state: StepState,
+    pub detail: Option<String>,
     pub error: Option<String>,
 }
 
@@ -90,10 +91,15 @@ impl InstallProgress {
         Self {
             state: InstallState::Running,
             steps: [
-                StepProgress { id: "download", state: StepState::Running, error: None },
-                StepProgress { id: "copy", state: StepState::Waiting, error: None },
-                StepProgress { id: "config", state: StepState::Waiting, error: None },
-                StepProgress { id: "restart", state: StepState::Waiting, error: None },
+                StepProgress {
+                    id: "download",
+                    state: StepState::Running,
+                    detail: Some("Downloading vitacompanion_kernel.skprx".into()),
+                    error: None,
+                },
+                StepProgress { id: "copy", state: StepState::Waiting, detail: None, error: None },
+                StepProgress { id: "config", state: StepState::Waiting, detail: None, error: None },
+                StepProgress { id: "restart", state: StepState::Waiting, detail: None, error: None },
             ],
         }
     }
@@ -102,10 +108,10 @@ impl InstallProgress {
         Self {
             state: InstallState::Ready,
             steps: [
-                StepProgress { id: "download", state: StepState::Done, error: None },
-                StepProgress { id: "copy", state: StepState::Done, error: None },
-                StepProgress { id: "config", state: StepState::Done, error: None },
-                StepProgress { id: "restart", state: StepState::Waiting, error: None },
+                StepProgress { id: "download", state: StepState::Done, detail: None, error: None },
+                StepProgress { id: "copy", state: StepState::Done, detail: None, error: None },
+                StepProgress { id: "config", state: StepState::Done, detail: None, error: None },
+                StepProgress { id: "restart", state: StepState::Waiting, detail: None, error: None },
             ],
         }
     }
@@ -118,6 +124,7 @@ impl InstallProgress {
         self.state = InstallState::Done;
         for s in &mut self.steps {
             s.state = StepState::Done;
+            s.detail = None;
             s.error = None;
         }
     }
@@ -126,7 +133,7 @@ impl InstallProgress {
         let steps: Vec<Value> = self
             .steps
             .iter()
-            .map(|s| json!({ "id": s.id, "state": s.state.name(), "error": s.error }))
+            .map(|s| json!({ "id": s.id, "state": s.state.name(), "detail": s.detail, "error": s.error }))
             .collect();
         json!({
             "version": VERSION,
@@ -154,25 +161,44 @@ pub fn start(hub: &'static Hub) {
 pub fn run(hub: &Hub, fetch: Fetcher) {
     info!(version = VERSION, "install.start");
 
-    let (kernel_bytes, user_bytes) = match fetch(KERNEL_URL, KERNEL_SIZE, KERNEL_SHA256)
-        .and_then(|k| fetch(USER_URL, USER_SIZE, USER_SHA256).map(|u| (k, u)))
-    {
-        Ok(pair) => pair,
+    hub.set_install_detail(0, "Downloading vitacompanion_kernel.skprx");
+    let kernel_bytes = match fetch(KERNEL_URL, KERNEL_SIZE, KERNEL_SHA256) {
+        Ok(b) => b,
         Err(e) => {
             warn!(step = "download", error = %e, "install.failed");
             hub.fail_install_step(0, e);
             return;
         }
     };
-    hub.advance_install_step(0, 1);
+    hub.set_install_detail(0, "Downloading vitacompanion.suprx");
+    let user_bytes = match fetch(USER_URL, USER_SIZE, USER_SHA256) {
+        Ok(b) => b,
+        Err(e) => {
+            warn!(step = "download", error = %e, "install.failed");
+            hub.fail_install_step(0, e);
+            return;
+        }
+    };
+    hub.advance_install_step(0, 1, "Writing ur0:tai/vitacompanion_kernel.skprx");
 
     let (ur0, ux0) = hub.tai_dirs();
-    if let Err(e) = write_plugins(&ur0, &kernel_bytes, &user_bytes) {
+    if let Err(e) = vita_fs::create_dir_all(&ur0).map_err(|e| format!("couldn't create ur0:tai: {e}")) {
         warn!(step = "copy", error = %e, "install.failed");
         hub.fail_install_step(1, e);
         return;
     }
-    hub.advance_install_step(1, 2);
+    if let Err(e) = write_atomic(&ur0, tai::KERNEL, &kernel_bytes) {
+        warn!(step = "copy", error = %e, "install.failed");
+        hub.fail_install_step(1, e);
+        return;
+    }
+    hub.set_install_detail(1, "Writing ur0:tai/vitacompanion.suprx");
+    if let Err(e) = write_atomic(&ur0, tai::USER, &user_bytes) {
+        warn!(step = "copy", error = %e, "install.failed");
+        hub.fail_install_step(1, e);
+        return;
+    }
+    hub.advance_install_step(1, 2, "Backing up config.txt and adding plugin lines");
 
     if let Err(e) = tai::install_config(&ur0, &ux0) {
         let msg = e.to_string();
@@ -182,13 +208,6 @@ pub fn run(hub: &Hub, fetch: Fetcher) {
     }
     hub.finish_install();
     info!(version = VERSION, "install.ready");
-}
-
-fn write_plugins(ur0: &Path, kernel: &[u8], user: &[u8]) -> Result<(), String> {
-    vita_fs::create_dir_all(ur0).map_err(|e| format!("couldn't create ur0:tai: {e}"))?;
-    write_atomic(ur0, tai::KERNEL, kernel)?;
-    write_atomic(ur0, tai::USER, user)?;
-    Ok(())
 }
 
 fn write_atomic(dir: &Path, name: &str, data: &[u8]) -> Result<(), String> {
