@@ -28,7 +28,7 @@ const PULL_LIMIT = 1_200_000_000; // about 10 minutes over Wi-Fi
 
 const USAGE = `Usage: node record.mts COMMAND
 
-  start [--name NAME] [--size WIDTHxHEIGHT] [--rate 60|30] [--bits N] [--wait S]
+  start [--name NAME] [--size WIDTHxHEIGHT] [--rate 60|30] [--bits N] [--cpu any|0] [--wait S]
                         record the running app, which must load recorder_app.suprx itself.
                         --wait leaves the request for an app that opens in the next S seconds
   status                what the recorder is doing, with its loss counters
@@ -99,19 +99,21 @@ export interface StartOptions {
   size?: string;
   rate?: string;
   bits?: string;
+  cpu?: string;
   wait?: string;
 }
 
-export const buildRequest = ({ name, size = "480x272", rate = "60", bits, wait }: StartOptions, now = new Date()) => {
+export const buildRequest = ({ name, size = "480x272", rate = "60", bits, cpu = "any", wait }: StartOptions, now = new Date()) => {
   const [, width, height] = (/^(\d+)x(\d+)$/.exec(size) ?? []).map(Number);
   if (!width || width % 16 || height % 16 || width < 64 || width > 960 || height < 64 || height > 576)
     throw new Error("--size takes multiples of 16, from 64x64 to 960x576, such as 480x272.");
   if (!["30", "60"].includes(rate)) throw new Error("--rate takes 30 or 60.");
+  if (!["any", "0"].includes(cpu)) throw new Error("--cpu takes any or 0.");
   for (const [option, value] of Object.entries({ bits, wait }))
     if (value !== undefined && !/^\d{1,9}$/.test(value)) throw new Error(`--${option} takes a whole number.`);
   const recording = name ?? `recording-${now.toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}`;
   if (!/^[\w.-]{1,60}$/.test(recording)) throw new Error("--name takes up to 60 letters, digits, dots, dashes and underscores.");
-  return { command: "start", name: recording, width, height, rate, bits };
+  return { command: "start", name: recording, width, height, rate, bits, cpu: cpu === "0" ? cpu : undefined };
 };
 
 export const start = async (device: Device, options: StartOptions) => {
@@ -180,7 +182,7 @@ const main = async (argv: string[]) => {
     allowPositionals: true,
     options: {
       name: { type: "string" }, size: { type: "string" }, rate: { type: "string" },
-      bits: { type: "string" }, wait: { type: "string" }, seconds: { type: "string" }, busy: { type: "string" },
+      bits: { type: "string" }, cpu: { type: "string" }, wait: { type: "string" }, seconds: { type: "string" }, busy: { type: "string" },
       "slow-ok": { type: "boolean" },
     },
   });

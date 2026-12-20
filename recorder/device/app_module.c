@@ -32,7 +32,6 @@
 #define ENCODER_PRIORITY 65
 #define WRITER_PRIORITY 96
 #define CONTROL_PRIORITY 97 // above the app's usual 160, so the app can't interrupt it while it holds the ring
-#define RECORDER_CPU SCE_KERNEL_CPU_MASK_USER_0 // sound threads that decode for long usually run on 1 and 2
 #define NID_AUDIO_OUTPUT 0x02DB3F5F
 #define NID_AUDIO_VOLUME 0x64167F11
 #define NID_SET_FRAME_BUFFER 0x7A410B64
@@ -85,7 +84,9 @@ static uint32_t split_at, part_start, part_number;
 static SceUID ring_lock, queue_signal, ring_block;
 static uint64_t written_bytes, started_us;
 static char request[REQUEST_BYTES], folder[128], session[512], text[1024];
-static int picture_rate;
+static int picture_rate, cpu_mask; // 0 lets the recorder run on every CPU the app may use
+static SceUID writer, coder, screen;
+static uint64_t writer_cpu_us, coder_cpu_us, screen_cpu_us;
 
 
 static void put_record(struct pack_header *header, const void *payload, uint32_t bytes)
@@ -109,7 +110,8 @@ static int describe(char *out, int size, const char *state)
                            "pauses=%u\nno_slot=%u\nconvert_failed=%u\nencode_failed=%u\ntorn=%u\nrefused_records=%u\n"
                            "write_errors=%u\naudio_blocks=%u\naudio_unknown=%u\nconvert_us=%u\nconvert_peak_us=%u\n"
                            "encode_us=%u\nencode_peak_us=%u\nwrite_peak_us=%u\nwaiting_peak=%u\nring_peak=%u\n"
-                           "parts=%u\nwritten=%llu\nlast_error=%08X\nrecorded_us=%llu\n",
+                           "parts=%u\nwritten=%llu\nlast_error=%08X\nrecorded_us=%llu\n"
+                           "encoder_cpu_us=%llu\nscreen_cpu_us=%llu\nwriter_cpu_us=%llu\n",
                            state, counters.flips, counters.replaced, counters.lost_flips, counters.pictures, counters.repeats,
                            counters.encoded, counters.skipped,
                            counters.missed_refreshes, counters.pauses, counters.no_slot, counters.convert_failed,
@@ -117,7 +119,8 @@ static int describe(char *out, int size, const char *state)
                            counters.audio_blocks, counters.audio_unknown, counters.convert_us,
                            counters.convert_peak_us, counters.encode_us, counters.encode_peak_us,
                            counters.write_peak_us, counters.waiting_peak, ring.peak, part_number, written_bytes,
-                           counters.last_error, sceKernelGetProcessTimeWide() - started_us);
+                           counters.last_error, sceKernelGetProcessTimeWide() - started_us, coder_cpu_us, screen_cpu_us,
+                           writer_cpu_us);
 }
 
 static void write_status(const char *state)
@@ -553,7 +556,7 @@ static int writer_thread(SceSize size, void *arguments)
 
 static SceUID start_thread(const char *name, SceKernelThreadEntry entry, int priority, void *argument, int bytes)
 {
-    SceUID thread = sceKernelCreateThread(name, entry, priority, 0x10000, 0, RECORDER_CPU, NULL);
+    SceUID thread = sceKernelCreateThread(name, entry, priority, 0x10000, 0, cpu_mask, NULL);
     if (thread >= 0)
         sceKernelStartThread(thread, bytes, argument);
     return thread;
@@ -600,10 +603,10 @@ static int describe_session(const char *name, int width, int height, int rate, i
     return sceClibSnprintf(session, sizeof session,
                            "version=1\nname=%s\ntitle=%s\nwidth=%d\nheight=%d\nscreen_width=%u\nscreen_height=%u\n"
                            "rate=%d\nbits=%d\nstarted=%04u-%02u-%02uT%02u:%02u:%02uZ\nstarted_us=%llu\n"
-                           "codec_memory=%s:%u\npicture_memory=%s:%u\n",
+                           "codec_memory=%s:%u\npicture_memory=%s:%u\ncpu=%s\n",
                            name, title, width, height, shown.width, shown.height, rate, bits, clock.year, clock.month,
                            clock.day, clock.hour, clock.minute, clock.second, started_us, encoder.codec.kind,
-                           encoder.codec.bytes, encoder.pictures.kind, encoder.pictures.bytes);
+                           encoder.codec.bytes, encoder.pictures.kind, encoder.pictures.bytes, cpu_mask ? "0" : "any");
 }
 
 static void reset(void *ring_bytes)
@@ -616,7 +619,14 @@ static void reset(void *ring_bytes)
     card_failed = finishing = split_waits = 0;
     part_start = 0;
     part_number = 1;
-    written_bytes = 0;
+    written_bytes = coder_cpu_us = screen_cpu_us = writer_cpu_us = 0;
+}
+
+//* how long a thread has really run, without its waits
+static uint64_t cpu_time(SceUID thread)
+{
+    SceKernelThreadInfo info = { .size = sizeof info };
+    return sceKernelGetThreadInfo(thread, &info) < 0 ? 0 : info.runClocks;
 }
 
 //* runs until a stop request, a full card or a card that stopped taking writes
@@ -626,6 +636,9 @@ static const char *wait_for_stop(void)
         sceKernelDelayThread(1000 * 1000);
         if (second % 10 == 0)
             sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);
+        coder_cpu_us = cpu_time(coder);
+        screen_cpu_us = cpu_time(screen);
+        writer_cpu_us = cpu_time(writer);
         describe(text, sizeof text, "recording");
         put_text(PACK_STATS, text);
         if (second % 5 == 1)
@@ -651,7 +664,7 @@ static void record(void)
     int rate = read_number(request, "rate", 60) == 30 ? 30 : 60;
     int bits = read_number(request, "bits", 2500000);
     void *ring_bytes = NULL;
-    SceUID file, screen, coder, writer;
+    SceUID file;
 
     if (!read_setting(request, "name", name, sizeof name))
         sceClibSnprintf(name, sizeof name, "recording-%llu", sceKernelGetProcessTimeWide());
@@ -683,6 +696,8 @@ static void record(void)
     }
 
     started_us = sceKernelGetProcessTimeWide();
+    cpu_mask = read_number(request, "cpu", -1) == 0 ? SCE_KERNEL_CPU_MASK_USER_0 : 0;
+    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), cpu_mask ? cpu_mask : SCE_KERNEL_CPU_MASK_USER_ALL);
     picture_rate = rate;
     describe_session(name, width, height, rate, bits);
     put_text(PACK_SESSION, session);
