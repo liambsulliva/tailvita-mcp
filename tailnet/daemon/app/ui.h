@@ -20,7 +20,18 @@ typedef enum {
     TAILNET_ERROR
 } Tailnet;
 
-typedef enum { STEP_NONE, STEP_GUIDE, STEP_RESTARTING, STEP_DONE } Step;
+typedef enum { STEP_NONE, STEP_INSTALLING, STEP_READY, STEP_RESTARTING, STEP_DONE } Step;
+
+typedef enum { INSTALL_NONE, INSTALL_RUNNING, INSTALL_READY, INSTALL_DONE, INSTALL_FAILED } InstallState;
+
+typedef enum { ISTEP_WAITING, ISTEP_RUNNING, ISTEP_DONE, ISTEP_FAILED } InstallStepState;
+
+#define INSTALL_STEP_COUNT 4
+
+typedef struct {
+    InstallStepState state;
+    char error[96];
+} InstallStep;
 
 /* `GET /state`, as far as the screen needs it. */
 typedef struct {
@@ -35,6 +46,8 @@ typedef struct {
     char setup_url[64];
     int has_files; /* also 1 when the service can't tell */
     int has_config;
+    InstallState install_state;
+    InstallStep install_steps[INSTALL_STEP_COUNT];
     int has_ftp;
     int is_user; /* this app is counted as a user */
 } State;
@@ -52,6 +65,7 @@ typedef enum {
     CMD_SHARE_ON,
     CMD_SHARE_OFF,
     CMD_SETUP,
+    CMD_SETUP_INSTALL,
     CMD_SETUP_END,
     CMD_SETUP_RESTART, /* saves the progress; ui_done then queues CMD_REBOOT */
     CMD_STOP,
@@ -77,7 +91,8 @@ typedef struct {
 typedef enum {
     OVERLAY_NONE,
     OVERLAY_SIGN_IN,
-    OVERLAY_GUIDE,
+    OVERLAY_BOUNDARY,
+    OVERLAY_INSTALL,
     OVERLAY_CONNECT,
     OVERLAY_SHARE,
     OVERLAY_RESTART,
@@ -113,9 +128,11 @@ typedef struct {
 typedef struct {
     const char *title;
     const char *note;
-    const char *verb;    /* × */
-    const char *dismiss; /* ○ */
+    const char *lines[3]; /* extra body lines for multi-line dialogs, or NULL */
+    const char *verb;     /* × */
+    const char *dismiss;  /* ○ */
     const char *url;
+    int is_install_steps; /* CLI-style 4-step installer view */
 } Dialog;
 
 void ui_init(Ui *ui);

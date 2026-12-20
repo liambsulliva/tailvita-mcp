@@ -124,3 +124,20 @@ int json_has(const char *json, const char *path, const char *prefix)
     }
     return 0;
 }
+
+const char *json_at(const char *json, const char *path, int index)
+{
+    const char *p = json_find(json, path);
+    if (!p || *p != '[' || index < 0)
+        return NULL;
+    p = space(p + 1);
+    if (*p == ']')
+        return NULL;
+    for (int i = 0; i < index; i++) {
+        p = value_end(p);
+        if (!p || *p != ',')
+            return NULL;
+        p = space(p + 1);
+    }
+    return *p && *p != ']' ? p : NULL;
+}

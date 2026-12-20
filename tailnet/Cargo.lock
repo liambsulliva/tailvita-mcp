@@ -1124,14 +1124,19 @@ dependencies = [
  "httparse",
  "jpeg-encoder",
  "netstack",
+ "rustls",
+ "rustls-pki-types",
  "serde",
  "serde_json",
+ "sha2",
  "tailscale-vita",
  "toml",
  "ts-control",
+ "url",
  "vita-fs",
  "vita-log",
  "vita-sync",
+ "webpki-roots",
 ]
 
 [[package]]

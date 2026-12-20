@@ -17,4 +17,7 @@ int json_bool(const char *json, const char *path);
 /* Whether the array at `path` has a string that starts with `prefix`. */
 int json_has(const char *json, const char *path, const char *prefix);
 
+/* Returns the start of element `index` in the array at `path`, or NULL. */
+const char *json_at(const char *json, const char *path, int index);
+
 #endif

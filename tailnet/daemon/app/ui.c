@@ -12,7 +12,9 @@
 int state_parse(const char *json, State *out)
 {
     static const char *const tailnets[] = { "signed_out", "signing_in", "connecting", "up", "offline", "error" };
-    static const char *const steps[] = { "none", "guide", "restarting", "done" };
+    static const char *const steps[] = { "none", "installing", "ready", "restarting", "done" };
+    static const char *const istates[] = { "", "running", "ready", "done", "failed" };
+    static const char *const istep_states[] = { "waiting", "running", "done", "failed" };
     char word[16];
     State s;
     int i;
@@ -33,7 +35,7 @@ int state_parse(const char *json, State *out)
     s.is_companion_running = json_bool(json, "companion.running");
     s.is_shared = json_bool(json, "companion.shared");
     json_str(json, "setup.step", word, sizeof word);
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < 5; i++)
         if (strcmp(word, steps[i]) == 0)
             s.step = (Step)i;
     json_str(json, "setup.url", s.setup_url, sizeof s.setup_url);
@@ -41,6 +43,22 @@ int state_parse(const char *json, State *out)
     s.has_files = strcmp(word, "missing") != 0;
     json_str(json, "setup.config", word, sizeof word);
     s.has_config = strcmp(word, "missing") != 0;
+    if (json_str(json, "setup.install.state", word, sizeof word)) {
+        for (i = 1; i < 5; i++)
+            if (strcmp(word, istates[i]) == 0)
+                s.install_state = (InstallState)i;
+        for (int k = 0; k < INSTALL_STEP_COUNT; k++) {
+            const char *elem = json_at(json, "setup.install.steps", k);
+            if (!elem)
+                continue;
+            if (json_str(elem, "state", word, sizeof word)) {
+                for (i = 0; i < 4; i++)
+                    if (strcmp(word, istep_states[i]) == 0)
+                        s.install_steps[k].state = (InstallStepState)i;
+            }
+            json_str(elem, "error", s.install_steps[k].error, sizeof s.install_steps[k].error);
+        }
+    }
     s.has_ftp = json_has(json, "users", "ftp");
     s.is_user = json_has(json, "users", SELF_USER);
     *out = s;
@@ -92,8 +110,16 @@ static void show_notice(Ui *ui, const char *title, const char *note)
 
 static void open_setup(Ui *ui)
 {
-    queue(ui, CMD_SETUP);
-    ui->overlay = OVERLAY_GUIDE;
+    ui->overlay = OVERLAY_BOUNDARY;
+}
+
+static void start_install(Ui *ui)
+{
+    memset(ui->state.install_steps, 0, sizeof ui->state.install_steps);
+    ui->state.install_state = INSTALL_RUNNING;
+    ui->state.install_steps[0].state = ISTEP_RUNNING;
+    queue(ui, CMD_SETUP_INSTALL);
+    ui->overlay = OVERLAY_INSTALL;
 }
 
 static void sign_in(Ui *ui, int is_companion_next)
@@ -136,6 +162,9 @@ static void continue_setup(Ui *ui, int elapsed_ms)
             return;
         ui->is_setup_checked = 1;
         ui->overlay = OVERLAY_NOT_RUNNING;
+    } else if (s->step == STEP_READY || s->step == STEP_INSTALLING) {
+        ui->is_setup_checked = 1;
+        ui->overlay = OVERLAY_INSTALL;
     } else {
         ui->is_setup_checked = 1;
         open_setup(ui);
@@ -158,7 +187,7 @@ void ui_state(Ui *ui, const State *state, int elapsed_ms)
         } else if (ui->has_seen_sign_in) {
             ui->overlay = OVERLAY_NONE;
         }
-    } else if (ui->overlay == OVERLAY_GUIDE && state->is_companion_running) {
+    } else if (ui->overlay == OVERLAY_INSTALL && state->is_companion_running) {
         ui->overlay = OVERLAY_NONE;
         go_companion(ui);
     }
@@ -215,8 +244,12 @@ void ui_done(Ui *ui, Command cmd, int status)
         }
         break;
     case CMD_SETUP:
-        if (!ok && (ui->overlay == OVERLAY_GUIDE || ui->overlay == OVERLAY_CONNECT))
-            show_notice(ui, "The setup page didn't open", "Check that Wi-Fi is on and try again.");
+        if (!ok && ui->overlay == OVERLAY_CONNECT)
+            show_notice(ui, "The page didn't open", "Check that Wi-Fi is on and try again.");
+        break;
+    case CMD_SETUP_INSTALL:
+        if (!ok && ui->overlay == OVERLAY_INSTALL)
+            show_notice(ui, "Couldn't start install", "Check that Wi-Fi is on and try again.");
         break;
     case CMD_SETUP_RESTART:
         if (ok)
@@ -304,7 +337,7 @@ void ui_status(const Ui *ui, char *out, size_t size)
 int ui_dialog(const Ui *ui, Dialog *out)
 {
     const State *s = &ui->state;
-    Dialog d = { NULL, NULL, NULL, "Cancel", NULL };
+    Dialog d = { NULL, NULL, { NULL, NULL, NULL }, NULL, "Cancel", NULL, 0 };
     switch (ui->overlay) {
     case OVERLAY_NONE:
         return 0;
@@ -312,10 +345,27 @@ int ui_dialog(const Ui *ui, Dialog *out)
         d.title = "Sign in to Tailscale";
         d.url = s->login_url;
         break;
-    case OVERLAY_GUIDE:
-        d.title = "Set up VitaCompanion";
-        d.url = s->setup_url;
-        d.verb = "Restart Vita";
+    case OVERLAY_BOUNDARY:
+        d.title = "Install VitaCompanion?";
+        d.lines[0] = "VitaCompanion is made by devnoname120, not by liambsulliva, and Tailnet MCP doesn't support it.";
+        d.lines[1] = "Its ports have no password, so anyone on your Wi-Fi can read, change and delete your files and open apps.";
+        d.lines[2] = "It adds a kernel plugin that loads at every boot, so a faulty copy can stop the Vita from starting.";
+        d.verb = "Install";
+        d.dismiss = "Cancel";
+        break;
+    case OVERLAY_INSTALL:
+        d.title = "Install VitaCompanion";
+        d.is_install_steps = 1;
+        if (s->install_state == INSTALL_READY || s->step == STEP_READY) {
+            d.verb = "Restart Vita";
+            d.dismiss = "Later";
+        } else if (s->install_state == INSTALL_FAILED) {
+            d.verb = "Retry";
+            d.dismiss = "Cancel";
+        } else {
+            d.verb = NULL;
+            d.dismiss = NULL;
+        }
         break;
     case OVERLAY_CONNECT:
         d.title = "Connect a computer";
@@ -346,7 +396,7 @@ int ui_dialog(const Ui *ui, Dialog *out)
     case OVERLAY_NOT_RUNNING:
         d.title = "VitaCompanion isn't running";
         d.note = missing(ui);
-        d.verb = "Open setup";
+        d.verb = "Install again";
         break;
     case OVERLAY_NOT_READY:
         d.title = "VitaCompanion isn't ready";
@@ -406,10 +456,20 @@ static void confirm(Ui *ui)
     Overlay o = ui->overlay;
     if (o == OVERLAY_SIGN_IN || o == OVERLAY_NOT_READY || o == OVERLAY_NOTICE)
         return;
+    if (o == OVERLAY_INSTALL) {
+        if (ui->state.install_state == INSTALL_READY || ui->state.step == STEP_READY) {
+            ui->overlay = missing(ui) ? OVERLAY_NOT_READY : OVERLAY_NONE;
+            if (!missing(ui))
+                queue(ui, CMD_SETUP_RESTART);
+        } else if (ui->state.install_state == INSTALL_FAILED) {
+            start_install(ui);
+        }
+        return;
+    }
     ui->overlay = OVERLAY_NONE;
     switch (o) {
-    case OVERLAY_GUIDE:
-        ui->overlay = missing(ui) ? OVERLAY_NOT_READY : OVERLAY_RESTART;
+    case OVERLAY_BOUNDARY:
+        start_install(ui);
         break;
     case OVERLAY_CONNECT:
         queue(ui, CMD_SETUP_END);
@@ -443,6 +503,15 @@ static void dismiss(Ui *ui)
     Overlay o = ui->overlay;
     if (o == OVERLAY_CONNECT)
         return;
+    if (o == OVERLAY_INSTALL) {
+        if (ui->state.install_state == INSTALL_READY || ui->state.step == STEP_READY) {
+            ui->overlay = OVERLAY_NONE;
+        } else if (ui->state.install_state == INSTALL_FAILED) {
+            ui->overlay = OVERLAY_NONE;
+            queue(ui, CMD_SETUP_END);
+        }
+        return;
+    }
     ui->overlay = OVERLAY_NONE;
     switch (o) {
     case OVERLAY_SIGN_IN:
@@ -451,12 +520,11 @@ static void dismiss(Ui *ui)
         break;
     case OVERLAY_RESTART:
     case OVERLAY_NOT_READY:
-        open_setup(ui);
+        ui->overlay = OVERLAY_INSTALL;
         break;
-    case OVERLAY_GUIDE:
     case OVERLAY_SHARE:
     case OVERLAY_NOT_RUNNING:
-        if (ui->state.step != STEP_NONE || o == OVERLAY_GUIDE)
+        if (ui->state.step != STEP_NONE)
             queue(ui, CMD_SETUP_END);
         break;
     default:

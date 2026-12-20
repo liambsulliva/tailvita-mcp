@@ -60,6 +60,8 @@ static int run_command(Command cmd)
         return api_call("PUT", "/companion", "{\"shared\":false}", g_body, sizeof g_body);
     case CMD_SETUP:
         return api_call("POST", "/setup", NULL, g_body, sizeof g_body);
+    case CMD_SETUP_INSTALL:
+        return api_call("POST", "/setup/install", NULL, g_body, sizeof g_body);
     case CMD_SETUP_END:
         return api_call("DELETE", "/setup", NULL, g_body, sizeof g_body);
     case CMD_SETUP_RESTART:
@@ -268,8 +270,9 @@ int main(void)
                 ui_press(&g_ui, keys[i].btn);
         now = g_ui;
         unlock();
-        /* Once a second as well, in case another app has drawn over it. */
-        if (display >= 0 && (!is_drawn || ++idle >= 60 || memcmp(&now, &shown, sizeof now) != 0)) {
+        /* Once a second normally, or 6 times a second while the installer spinner runs. */
+        int refresh = now.overlay == OVERLAY_INSTALL && now.state.install_state == INSTALL_RUNNING ? 10 : 60;
+        if (display >= 0 && (!is_drawn || ++idle >= refresh || memcmp(&now, &shown, sizeof now) != 0)) {
             show(display, &now);
             shown = now;
             is_drawn = 1;

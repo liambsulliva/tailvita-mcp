@@ -12,7 +12,7 @@ static State st;
 static char log_line[256];
 
 static const char *const names[] = { "start", "login", "login-cancel", "logout", "share-on", "share-off",
-                                     "setup", "setup-end", "setup-restart", "stop", "reboot" };
+                                     "setup", "setup-install", "setup-end", "setup-restart", "stop", "reboot" };
 
 static int eq(const char *what, const char *got, const char *want, int line)
 {
@@ -117,19 +117,26 @@ static void signed_in(void)
 static void test_json(void)
 {
     const char *j = "{\"version\":\"1.0.0\",\"api\":2,\"companion\":{\"running\":true,\"version\":\"1.08\",\"shared\":false,"
-                    "\"ports\":\"closed\"},\"setup\":{\"config\":\"missing\",\"files\":\"unknown\",\"step\":\"guide\",\"url\":"
-                    "\"http://192.0.2.7:8080\"},\"tailnet\":{\"error\":null,\"expired\":false,\"ip\":\"100.64.0.7\",\"login_url\":"
+                    "\"ports\":\"closed\"},\"setup\":{\"config\":\"missing\",\"files\":\"unknown\",\"step\":\"installing\",\"url\":"
+                    "\"http://192.0.2.7:8080\",\"install\":{\"version\":\"1.12\",\"state\":\"failed\",\"steps\":["
+                    "{\"id\":\"download\",\"state\":\"done\",\"error\":null},"
+                    "{\"id\":\"copy\",\"state\":\"failed\",\"error\":\"disk full\"},"
+                    "{\"id\":\"config\",\"state\":\"waiting\",\"error\":null},"
+                    "{\"id\":\"restart\",\"state\":\"waiting\",\"error\":null}]}},"
+                    "\"tailnet\":{\"error\":null,\"expired\":false,\"ip\":\"100.64.0.7\",\"login_url\":"
                     "null,\"name\":null,\"state\":\"up\"},\"users\":[\"companion\",\"ftp:VDST00001\"]}";
     char out[8];
     State s;
     assert(state_parse(j, &s));
     assert(s.tailnet == TAILNET_UP && strcmp(s.name, "100.64.0.7") == 0 && !s.login_url[0]);
-    assert(s.is_companion_running && !s.is_shared && s.step == STEP_GUIDE && s.has_files && !s.has_config);
+    assert(s.is_companion_running && !s.is_shared && s.step == STEP_INSTALLING && s.has_files && !s.has_config);
+    assert(s.install_state == INSTALL_FAILED && s.install_steps[0].state == ISTEP_DONE &&
+           s.install_steps[1].state == ISTEP_FAILED && strcmp(s.install_steps[1].error, "disk full") == 0);
     assert(s.has_ftp && !s.is_user && strcmp(s.setup_url, "http://192.0.2.7:8080") == 0);
     assert(!json_str(j, "setup.url", out, sizeof out) && !out[0]);
     assert(!state_parse("{\"error\":\"missing or wrong token\"}", &s));
     /* Cut short at every length: no crash, no read past the end. */
-    char cut[600];
+    char cut[900];
     for (size_t n = 0; n < strlen(j); n++) {
         memcpy(cut, j, n);
         cut[n] = 0;
@@ -177,33 +184,48 @@ static void test_sign_in(void)
 
 static void test_setup(void)
 {
+    Dialog d;
     signed_out();
     launch();
     choose("VitaCompanion over Tailnet");
     CMDS("login");
     signed_in();
     poll();
-    CMDS("setup");
-    TITLE("Set up VitaCompanion");
-    st.step = STEP_GUIDE;
-    strcpy(st.setup_url, "http://192.0.2.7:8080");
+    CMDS("");
+    TITLE("Install VitaCompanion?");
+    assert(ui_dialog(&ui, &d) && d.lines[0] && d.lines[1] && d.lines[2]);
+    /* Confirming the boundary screen starts the install. */
+    ui_press(&ui, BTN_CROSS);
+    CMDS("setup-install");
+    TITLE("Install VitaCompanion");
+    st.step = STEP_INSTALLING;
+    st.install_state = INSTALL_RUNNING;
+    st.install_steps[0].state = ISTEP_RUNNING;
+    poll();
+    /* Buttons are ignored while steps 1 to 3 run. */
+    ui_press(&ui, BTN_CIRCLE);
+    CMDS("");
+    TITLE("Install VitaCompanion");
+    /* A failure stops and offers Retry or Cancel. */
+    st.install_state = INSTALL_FAILED;
+    st.install_steps[0].state = ISTEP_FAILED;
+    strcpy(st.install_steps[0].error, "download failed");
     poll();
     ui_press(&ui, BTN_CROSS);
-    TITLE("VitaCompanion isn't ready");
-    NOTE("Its two files are missing from ur0:tai.");
-    ui_press(&ui, BTN_CIRCLE);
-    TITLE("Set up VitaCompanion");
-    CMDS("setup");
+    CMDS("setup-install");
+    /* Steps 1 to 3 succeed; step 4 offers Restart Vita or Later. */
+    st.step = STEP_READY;
+    st.install_state = INSTALL_READY;
     st.has_files = 1;
-    poll();
-    ui_press(&ui, BTN_CROSS);
-    NOTE("config.txt doesn't load both of its files.");
-    ui_press(&ui, BTN_CIRCLE);
-    CMDS("setup");
     st.has_config = 1;
     poll();
-    ui_press(&ui, BTN_CROSS);
-    TITLE("Restart the Vita?");
+    /* Later keeps progress on the card without calling setup-end. */
+    ui_press(&ui, BTN_CIRCLE);
+    CMDS("");
+    TITLE("");
+    /* Reopening picks up at step 4. */
+    launch();
+    TITLE("Install VitaCompanion");
     ui_press(&ui, BTN_CROSS);
     CMDS("setup-restart");
     ui_done(&ui, CMD_SETUP_RESTART, 200);
@@ -242,22 +264,10 @@ static void test_setup(void)
     TITLE("VitaCompanion isn't running");
     NOTE("Its two files are missing from ur0:tai.");
     ui_press(&ui, BTN_CROSS);
-    CMDS("setup");
-    TITLE("Set up VitaCompanion");
+    CMDS("");
+    TITLE("Install VitaCompanion?");
     ui_press(&ui, BTN_CIRCLE);
-    CMDS("setup-end");
-
-    /* Back from VitaShell: the code opens again by itself. */
-    st.step = STEP_GUIDE;
-    launch();
-    CMDS("setup");
-    TITLE("Set up VitaCompanion");
-    /* VitaCompanion comes up while the code shows. */
-    st.is_companion_running = 1;
-    poll();
-    TITLE("Share VitaCompanion over Tailnet?");
-    ui_press(&ui, BTN_CIRCLE);
-    CMDS("setup-end");
+    CMDS("");
     TITLE("");
 }
 
@@ -283,7 +293,7 @@ static void test_sharing(void)
     CMDS("setup");
     TITLE("Connect a computer");
     ui_done(&ui, CMD_SETUP, 409);
-    TITLE("The setup page didn't open");
+    TITLE("The page didn't open");
     ui_press(&ui, BTN_CIRCLE);
     choose("VitaCompanion over Tailnet");
     CMDS("share-off");

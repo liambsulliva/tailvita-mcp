@@ -24,6 +24,12 @@ toml  = { version = "0.8", default-features = false, features = ["parse"] }
 serde_json = "1"
 httparse   = "1"
 getrandom  = "0.2"
+# VitaCompanion installer (src/install.rs). All are in Cargo.lock already through ts-control.
+rustls           = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "1"
+webpki-roots     = "1"
+sha2             = "0.10"
+url              = "2"
 # Screenshot port of the background service (src/capture.rs).
 jpeg-encoder = { version = "0.6", default-features = false, features = ["std"], optional = true }
 

@@ -225,7 +225,7 @@ Poll it once a second while a screen shows it.
     "error": null
   },
   "companion": {"running": true, "version": "1.08", "shared": true, "ports": "open"},
-  "setup": {"step": "none", "url": null, "files": "ok", "config": "ok"},
+  "setup": {"step": "none", "url": null, "files": "ok", "config": "ok", "install": null},
   "users": ["companion"]
 }
 ```
@@ -238,9 +238,10 @@ Poll it once a second while a screen shows it.
 | `companion.running` | Whether VitaCompanion answered `version` on `127.0.0.1:1338` within 2 s. The service checks every 5 s while setup is open or sharing is on, and otherwise when `/state` is read and the last check is over 5 s old. |
 | `companion.shared` | The switch, as saved on the card. |
 | `companion.ports` | `open`, `closed`, or `waiting` when sharing is on but the tailnet is not up. `failed` when a port didn't open. |
-| `setup.step` | `none`, `guide`, `restarting` or `done`. See [VitaCompanion setup](#vitacompanion-setup). |
-| `setup.url` | The setup page's address while the Vita serves it, or `null`. |
+| `setup.step` | `none`, `installing`, `ready`, `restarting` or `done`. See [VitaCompanion setup](#vitacompanion-setup). |
+| `setup.url` | The "Connect a computer" page's address while the Vita serves it, or `null`. |
 | `setup.files`, `setup.config` | `ok`, `missing` or `unknown`. `files` is `ok` when both files are in `ur0:tai`. `config` is `ok` when the taiHEN config loads each under its own heading. |
+| `setup.install` | Progress of `POST /setup/install`, or `null` when idle. See [VitaCompanion setup](#vitacompanion-setup). |
 | `users` | What keeps the service running: `companion`, `setup`, and `ftp:<title id>` or `app:<title id>`. |
 
 `GET /node` stays for VitDirStat 1.0.0. Its `tailnet` is `"up"` exactly when
@@ -295,13 +296,34 @@ ports open once an app has started the service.
 
 ## VitaCompanion setup
 
-The service serves the setup page, so it works the same from both apps.
+The service installs VitaCompanion 1.12 itself and serves the "Connect a computer" page, so both apps drive the same flow.
 
 | Request | Answer |
 | --- | --- |
-| `POST /setup` | `200` with the `setup` object, including `url`. Starts the page. The step becomes `guide`, or `done` if VitaCompanion runs already. Safe to repeat. `409` without Wi-Fi. |
+| `POST /setup/install` | `202` with the `setup` object while the install runs (safe to repeat). `200` with `step: "done"` if VitaCompanion runs already. `409` without Wi-Fi. |
+| `POST /setup` | `200` with the `setup` object, including `url`. Starts the "Connect a computer" page. Safe to repeat. `409` without Wi-Fi. |
 | `POST /setup/restart` | `200` once `restarting` is on the card. The app then restarts the Vita itself. `409` with `{"missing":["files"]}` or `["config"]` when a check says `missing`. `unknown` doesn't block it. |
-| `DELETE /setup` | `200`. Clears the step. The page stays up for 10 more minutes if sharing is on, and otherwise stops at once. |
+| `DELETE /setup` | `200`. Clears the step and resets finished or failed install state. Returns `409` while an install is actively running. The page stays up for 10 more minutes if sharing is on, and otherwise stops at once. |
+
+While an install runs or after it finishes or fails, `setup.install` holds:
+
+```json
+{
+  "version": "1.12",
+  "state": "running",
+  "steps": [
+    {"id": "download", "state": "done", "error": null},
+    {"id": "copy", "state": "running", "error": null},
+    {"id": "config", "state": "waiting", "error": null},
+    {"id": "restart", "state": "waiting", "error": null}
+  ]
+}
+```
+
+- `install.state` is `running`, `ready` (steps 1 to 3 done, waiting for a restart), `done` (VitaCompanion is running), or `failed`.
+- Each step's `state` is `waiting`, `running`, `done`, or `failed`. A `failed` step has a short plain reason in `error` and stops the run; calling `POST /setup/install` again retries from step 1.
+- Pinned release: `vitacompanion.suprx` (46,561 bytes) and `vitacompanion_kernel.skprx` (8,415 bytes) from devnoname120's `1.12` GitHub release, verified by size and SHA-256 in memory before anything is written.
+- Copy and config writes go to a `.tmp` file and rename into place. The config step edits `ux0:tai/config.txt` when it exists and `ur0:tai/config.txt` otherwise, saves `config.txt.bak` next to it first, adds only missing lines under `*KERNEL` and `*main` without removing or reordering others, and fails if neither config file exists.
 
 The progress is one word in `ux0:data/tailnet-listener/setup`. Only the
 service writes it. A client may check at launch whether the file exists, and
@@ -309,34 +331,22 @@ starts the service only if it does.
 
 | Step at launch | VitaCompanion | What the app shows |
 | --- | --- | --- |
-| `guide` | not running | The setup QR code again. The user went to VitaShell to copy the files. |
-| `restarting` | not running after 10 s of checks | "VitaCompanion isn't running", with the failed check as the reason, and "Open setup". |
+| `ready` | not running | Step 4 ("Restart the Vita"), with Restart Vita and Later. The user chose Later earlier. |
+| `restarting` | not running after 10 s of checks | "VitaCompanion isn't running", with the failed check as the reason, and a way to run setup again. |
 | any | running | The service sets `done`, and the app asks whether to share. |
 | `done` | sharing is on | Nothing. The service clears the file. |
 
-After "Share", send `PUT /companion`, show the code for "Connect a computer",
-and send `DELETE /setup` when it closes. After "Cancel", send `DELETE /setup`.
+Before sending `POST /setup/install`, the client shows the boundary screen stating that VitaCompanion is made by devnoname120, has no password on its Wi-Fi ports, and installs a kernel plugin loaded at every boot.
 
-The service reads `ur0:tai` and the taiHEN config for the two checks and never
-writes there. taiHEN reads `ux0:tai/config.txt` before `ur0:tai/config.txt`,
-so the check does too.
+After "Share", send `PUT /companion`, call `POST /setup` to show the QR code for "Connect a computer", and send `DELETE /setup` when it closes. After "Cancel", send `DELETE /setup`.
 
 ### The page
 
-- It runs for the whole setup, not only while its code is on screen, because
-  opening VitaShell closes VitDirStat. It also stops after an hour without a
-  request.
-- It uses port 8080, or the next free port up to 8089. Always use `url`.
-- It is one HTML file with its styles and script inside, so an open tab keeps
-  every instruction when the Vita is off. The tab asks the Vita for its state
-  every 3 s and picks up again by itself. If the Vita came back with another
-  address, the user scans the code again.
-- It answers `GET /` and `GET /state.json` on the Wi-Fi address only, not on
-  the tailnet, and refuses any `Host` other than its own address. Nothing
-  sent to it changes anything.
-- `state.json` has the Wi-Fi address, the tailnet name, the two checks,
-  whether VitaCompanion runs and whether it is shared. It never has the token,
-  a key, the sign-in link or the account name.
+- Serves the "Connect a computer" page with the Vita's tailnet name and the MCP client settings to copy. Stops after an hour without a request.
+- Uses port 8080, or the next free port up to 8089. Always use `url`.
+- One HTML file with its styles and script inside. Polls `GET /state.json` every 3 s so it updates when sharing or the tailnet address changes.
+- Answers `GET /` and `GET /state.json` on the Wi-Fi address only, not on the tailnet, and refuses any `Host` other than its own address. Nothing sent to it changes anything.
+- `state.json` has the Wi-Fi address, the tailnet name, whether VitaCompanion runs and whether it is shared. It never has the token, a key, the sign-in link or the account name.
 
 ## Who keeps the service running
 
@@ -346,7 +356,7 @@ is gone. It removes `keepalive` first, so the watchdog leaves it off.
 | User | Starts | Ends |
 | --- | --- | --- |
 | `companion` | sharing turned on | sharing turned off |
-| `setup` | `POST /setup` | the page stops |
+| `setup` | `POST /setup` or `POST /setup/install` | the install finishes and the page stops |
 | `ftp:<title id>` | `POST /forward` with `"app":"<title id>"` | `DELETE /forward`, or the app is no longer running |
 | `app:<title id>` | `POST /app` with `{"app":"<title id>"}` | `DELETE /app?app=<title id>`, or the app is no longer running |
 

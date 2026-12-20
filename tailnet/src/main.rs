@@ -26,6 +26,7 @@ mod forwards;
 mod ftp;
 mod http;
 mod hub;
+mod install;
 mod page;
 mod signin;
 mod sys;

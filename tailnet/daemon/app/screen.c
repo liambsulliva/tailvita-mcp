@@ -30,6 +30,7 @@
 
 static uint32_t g_strip[SCREEN_W * STRIP_H];
 static int g_top; /* the strip's first row on the screen */
+static unsigned g_spin; /* advances each frame drawn */
 
 #define CACHE_SIZE 256 /* a power of two, and more than the screens use */
 typedef struct {
@@ -250,8 +251,54 @@ static void code_dialog(const Dialog *d)
     hints(x + PAD_X, y + panel - FOOTER_H / 2 - 1, d);
 }
 
+/* Word-wraps `text` within `max_w` and draws each line starting at `y`,
+ * returning the y coordinate below the last line. */
+static int text_wrapped(int x, int y, const char *text, int size, uint32_t color, int max_w, int line_h)
+{
+    char buf[160];
+    const char *p = text;
+    while (*p) {
+        while (*p == ' ')
+            p++;
+        if (!*p)
+            break;
+        size_t fit = 0, last_sp = 0;
+        for (size_t i = 0; p[i] && i < sizeof buf - 1; i++) {
+            buf[i] = p[i];
+            buf[i + 1] = 0;
+            if (text_width(buf, size, 0) > max_w)
+                break;
+            fit = i + 1;
+            if (p[i] == ' ')
+                last_sp = i;
+        }
+        if (!fit)
+            break;
+        if (p[fit] && last_sp)
+            fit = last_sp;
+        memcpy(buf, p, fit);
+        buf[fit] = 0;
+        text_at(x, y, buf, size, 0, color, max_w);
+        y += line_h;
+        p += fit;
+    }
+    return y;
+}
+
 static void text_dialog(const Dialog *d)
 {
+    if (d->lines[0]) {
+        int w = 740, h = 300;
+        int x = (SCREEN_W - w) / 2;
+        int y = (SCREEN_H - h) / 2;
+        int cy = y + 66;
+        frame(x, y, w, h);
+        text_at(x + PAD_X, y + 33, d->title, HEADING, 1, FG, w - 2 * PAD_X);
+        for (int i = 0; i < 3 && d->lines[i]; i++)
+            cy = text_wrapped(x + PAD_X, cy, d->lines[i], META, FG, w - 2 * PAD_X, 22) + 10;
+        hints(x + PAD_X, y + h - FOOTER_H / 2 - 1, d);
+        return;
+    }
     int note_w = d->note ? text_width(d->note, META, 0) + 2 * PAD_X : 0;
     int w = note_w > DIALOG_W ? note_w : DIALOG_W;
     int h = (d->note ? 98 : 66) + FOOTER_H;
@@ -264,6 +311,51 @@ static void text_dialog(const Dialog *d)
     text_at(x + PAD_X, y + 33, d->title, HEADING, 1, FG, w - 2 * PAD_X);
     if (d->note)
         text_at(x + PAD_X, y + 68, d->note, META, 0, FG, w - 2 * PAD_X);
+    hints(x + PAD_X, y + h - FOOTER_H / 2 - 1, d);
+}
+
+static void install_dialog(const Dialog *d, const State *s)
+{
+    static const char *const labels[INSTALL_STEP_COUNT] = {
+        "1. Download VitaCompanion 1.12",
+        "2. Copy it to ur0:tai",
+        "3. Add it to the taiHEN config",
+        "4. Restart the Vita",
+    };
+    static const char *const spin_chars[4] = { "|", "/", "-", "\\" };
+    int w = 640, h = 296;
+    int x = (SCREEN_W - w) / 2;
+    int y = (SCREEN_H - h) / 2;
+    int cy = y + 64;
+
+    frame(x, y, w, h);
+    text_at(x + PAD_X, y + 33, d->title, HEADING, 1, FG, w - 2 * PAD_X);
+    for (int i = 0; i < INSTALL_STEP_COUNT; i++) {
+        InstallStepState st = s->install_steps[i].state;
+        const char *glyph_str = " ";
+        uint32_t col = MUTED;
+        int is_bold = 0;
+        if (st == ISTEP_DONE) {
+            fill(x + 1, cy - 18, w - 2, 36, HOVER, 255);
+            glyph_str = "+";
+            col = FG;
+            is_bold = 1;
+        } else if (st == ISTEP_RUNNING) {
+            glyph_str = spin_chars[g_spin % 4];
+            col = FG;
+        } else if (st == ISTEP_FAILED) {
+            glyph_str = "x";
+            col = FG;
+            is_bold = 1;
+        }
+        text_at(x + PAD_X, cy, glyph_str, BODY, is_bold, col, 24);
+        text_at(x + PAD_X + 26, cy, labels[i], BODY, is_bold, col, w - 2 * PAD_X - 26);
+        cy += 38;
+        if (st == ISTEP_FAILED && s->install_steps[i].error[0]) {
+            text_at(x + PAD_X + 26, cy - 8, s->install_steps[i].error, META, 0, MUTED, w - 2 * PAD_X - 26);
+            cy += 22;
+        }
+    }
     hints(x + PAD_X, y + h - FOOTER_H / 2 - 1, d);
 }
 
@@ -303,6 +395,8 @@ static void draw_strip(const Ui *ui)
         fill(0, g_top, SCREEN_W, STRIP_H, BG, 179);
         if (d.url)
             code_dialog(&d);
+        else if (d.is_install_steps)
+            install_dialog(&d, &ui->state);
         else
             text_dialog(&d);
     }
@@ -310,6 +404,7 @@ static void draw_strip(const Ui *ui)
 
 void screen_draw(uint32_t *fb, int stride, const Ui *ui)
 {
+    g_spin++;
     for (g_top = 0; g_top < SCREEN_H; g_top += STRIP_H) {
         draw_strip(ui);
         for (int j = 0; j < STRIP_H && g_top + j < SCREEN_H; j++)

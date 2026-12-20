@@ -14,6 +14,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use vita_log::{error, info};
 
+use crate::install::{InstallProgress, InstallState, StepState};
 use crate::tai::{self, Check, Checks};
 
 pub const FTP_PORT: u16 = 1337;
@@ -34,7 +35,8 @@ const PAGE_LINGER_MS: u64 = 10 * 60_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     None,
-    Guide,
+    Installing,
+    Ready,
     Restarting,
     Done,
 }
@@ -43,7 +45,8 @@ impl Step {
     pub fn name(self) -> &'static str {
         match self {
             Step::None => "none",
-            Step::Guide => "guide",
+            Step::Installing => "installing",
+            Step::Ready => "ready",
             Step::Restarting => "restarting",
             Step::Done => "done",
         }
@@ -51,12 +54,19 @@ impl Step {
 
     fn parse(text: &[u8]) -> Step {
         match text.trim_ascii() {
-            b"guide" => Step::Guide,
+            b"ready" => Step::Ready,
             b"restarting" => Step::Restarting,
             b"done" => Step::Done,
             _ => Step::None,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartInstall {
+    Started,
+    InProgress,
+    AlreadyRunning,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -98,6 +108,7 @@ struct Inner {
     /// The step was on the card when the service started, so a restart of
     /// the Vita may lie behind it.
     is_step_from_card: bool,
+    install: Option<InstallProgress>,
     page: Option<Page>,
     companion: Companion,
     probed_at: Option<u64>,
@@ -133,6 +144,7 @@ impl Hub {
                 shared,
                 step,
                 is_step_from_card: step != Step::None,
+                install: (step == Step::Ready).then(InstallProgress::ready_from_card),
                 page: None,
                 companion: Companion::default(),
                 probed_at: None,
@@ -230,7 +242,10 @@ impl Hub {
             info!(running = companion.running, "companion.running");
         }
         g.companion = companion;
-        if g.companion.running && matches!(g.step, Step::Guide | Step::Restarting) {
+        if g.companion.running && matches!(g.step, Step::Installing | Step::Ready | Step::Restarting) {
+            if let Some(i) = g.install.as_mut() {
+                i.mark_done();
+            }
             self.set_step(&mut g, Step::Done);
         }
         g.companion.clone()
@@ -257,12 +272,64 @@ impl Hub {
         checks
     }
 
-    /// Open the setup. The caller then starts the page.
+    /// Open the "Connect a computer" page. The caller then starts the server.
     pub fn begin_setup(&self, now: u64) {
-        let running = self.probe(now).running;
         let mut g = self.lock();
-        self.set_step(&mut g, if running { Step::Done } else { Step::Guide });
         Self::want_page(&mut g, now);
+    }
+
+    pub fn begin_install(&self, now: u64) -> StartInstall {
+        if self.probe(now).running {
+            let mut g = self.lock();
+            if let Some(i) = g.install.as_mut() {
+                i.mark_done();
+            }
+            self.set_step(&mut g, Step::Done);
+            return StartInstall::AlreadyRunning;
+        }
+        let mut g = self.lock();
+        if g.install.as_ref().is_some_and(|i| i.is_running()) {
+            return StartInstall::InProgress;
+        }
+        g.install = Some(InstallProgress::new());
+        g.step = Step::Installing;
+        g.is_step_from_card = false;
+        StartInstall::Started
+    }
+
+    pub fn tai_dirs(&self) -> (PathBuf, PathBuf) {
+        (self.places.ur0_tai.clone(), self.places.ux0_tai.clone())
+    }
+
+    pub fn advance_install_step(&self, done_idx: usize, next_idx: usize) {
+        let mut g = self.lock();
+        if let Some(i) = g.install.as_mut() {
+            i.steps[done_idx].state = StepState::Done;
+            i.steps[done_idx].error = None;
+            i.steps[next_idx].state = StepState::Running;
+            i.steps[next_idx].error = None;
+        }
+    }
+
+    pub fn fail_install_step(&self, idx: usize, error: String) {
+        let mut g = self.lock();
+        if let Some(i) = g.install.as_mut() {
+            i.state = InstallState::Failed;
+            i.steps[idx].state = StepState::Failed;
+            i.steps[idx].error = Some(error);
+        }
+        g.checked_at = None;
+    }
+
+    pub fn finish_install(&self) {
+        let mut g = self.lock();
+        if let Some(i) = g.install.as_mut() {
+            i.steps[2].state = StepState::Done;
+            i.steps[2].error = None;
+            i.state = InstallState::Ready;
+        }
+        g.checked_at = None;
+        self.set_step(&mut g, Step::Ready);
     }
 
     /// After a restart the open tab must find the page again by itself.
@@ -299,14 +366,20 @@ impl Hub {
         }
     }
 
-    pub fn end_setup(&self, now: u64) {
+    /// False when an install is actively running.
+    pub fn end_setup(&self, now: u64) -> bool {
         let mut g = self.lock();
+        if g.install.as_ref().is_some_and(|i| i.is_running()) {
+            return false;
+        }
+        g.install = None;
         self.set_step(&mut g, Step::None);
         if !g.shared {
             g.page = None;
         } else if let Some(p) = g.page.as_mut() {
             p.until = Some(now + PAGE_LINGER_MS);
         }
+        true
     }
 
     /// Whether the page should be up. Ends it when its time is over.
@@ -351,6 +424,7 @@ impl Hub {
             "url": g.page.as_ref().and_then(|p| p.url.clone()),
             "files": checks.files.name(),
             "config": checks.config.name(),
+            "install": g.install.as_ref().map(|i| i.to_json()),
         })
     }
 
@@ -382,7 +456,7 @@ impl Hub {
         if g.shared || self.has_own_forwards {
             users.push("companion".into());
         }
-        if g.page.is_some() {
+        if g.page.is_some() || g.install.as_ref().is_some_and(|i| i.is_running()) {
             users.push("setup".into());
         }
         users.extend(ftp.iter().map(|a| a.as_ref().map_or("ftp".into(), |a| format!("ftp:{a}"))));
@@ -533,15 +607,22 @@ pub mod tests {
         let p = places("setup");
         let hub = Hub::new(reopen(&p), false, false);
         assert!(!hub.resume_setup(0));
-        hub.begin_setup(0);
-        assert_eq!(hub.setup_json(0)["step"], "guide");
+        assert_eq!(hub.begin_install(0), StartInstall::Started);
+        assert_eq!(hub.setup_json(0)["step"], "installing");
         assert_eq!(hub.begin_restart(0), Ok(vec!["files", "config"]));
         std::fs::write(p.ur0_tai.join("vitacompanion.suprx"), b"u").unwrap();
         std::fs::write(p.ur0_tai.join("vitacompanion_kernel.skprx"), b"k").unwrap();
         assert_eq!(hub.begin_restart(5_000), Ok(vec!["config"]));
-        assert_eq!(hub.setup_json(5_000)["step"], "guide", "a refused restart changes nothing");
+        assert_eq!(hub.setup_json(5_000)["step"], "installing", "a refused restart changes nothing");
         let config = "*KERNEL\nur0:tai/vitacompanion_kernel.skprx\n*main\nur0:tai/vitacompanion.suprx\n";
         std::fs::write(p.ur0_tai.join("config.txt"), config).unwrap();
+        hub.finish_install();
+        assert_eq!(hub.setup_json(10_000)["step"], "ready");
+        // Reopening after choosing Later restores the ready install state.
+        let reopened = Hub::new(reopen(&p), false, false);
+        assert_eq!(reopened.setup_json(0)["step"], "ready");
+        assert_eq!(reopened.setup_json(0)["install"]["state"], "ready");
+
         assert_eq!(hub.begin_restart(10_000), Ok(vec![]));
         assert!(!hub.has_setup_failed(60_000), "the Vita hasn't restarted yet");
 

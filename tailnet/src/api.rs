@@ -23,7 +23,7 @@ use vita_log::{error, info, warn};
 
 use crate::forwards::{AddError, Added, Registry, State, MAX_FORWARDS, MIN_PORT};
 use crate::http::{self, Bad, Request};
-use crate::hub::{is_title_id, Hub};
+use crate::hub::{is_title_id, Hub, StartInstall};
 use crate::signin::{Login, Logout, SignInState, View};
 
 pub const API_PORT: u16 = 41112;
@@ -50,8 +50,10 @@ pub struct Api {
     pub bind_wait: Duration,
     pub now: fn() -> u64,
     pub lan_ip: fn() -> Option<Ipv4Addr>,
-    /// Puts the setup page up.
+    /// Puts the "Connect a computer" page up.
     pub start_page: fn(&'static Hub, &'static SignInState),
+    /// Starts the VitaCompanion 1.12 installer worker.
+    pub start_install: fn(&'static Hub),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -118,6 +120,7 @@ pub fn start(reserved: Vec<u16>, registry: &'static Registry, hub: &'static Hub,
         now: crate::uptime_ms,
         lan_ip: crate::hub::lan_ip,
         start_page: crate::page::start,
+        start_install: crate::install::start,
     };
     match thread::Builder::new().name("api".into()).stack_size(API_STACK).spawn(move || serve(listener, api)) {
         Ok(_) => {
@@ -285,10 +288,27 @@ pub fn handle(req: &Request, api: &Api) -> Response {
             reply(200, api.hub.setup_json(now))
         }
         ("DELETE", "/setup") => {
-            api.hub.end_setup(now);
-            reply(200, api.hub.setup_json(now))
+            if api.hub.end_setup(now) {
+                reply(200, api.hub.setup_json(now))
+            } else {
+                error_reply(409, "install is running")
+            }
         }
         (_, "/setup") => error_reply(405, "use POST or DELETE"),
+        ("POST", "/setup/install") => {
+            if (api.lan_ip)().is_none() {
+                return error_reply(409, "no Wi-Fi");
+            }
+            match api.hub.begin_install(now) {
+                StartInstall::AlreadyRunning => reply(200, api.hub.setup_json(now)),
+                StartInstall::InProgress => reply(202, api.hub.setup_json(now)),
+                StartInstall::Started => {
+                    (api.start_install)(api.hub);
+                    reply(202, api.hub.setup_json(now))
+                }
+            }
+        }
+        (_, "/setup/install") => error_reply(405, "use POST"),
         ("POST", "/setup/restart") => match api.hub.begin_restart(now) {
             Ok(missing) if missing.is_empty() => reply(200, api.hub.setup_json(now)),
             Ok(missing) => reply(409, json!({ "error": "VitaCompanion isn't ready", "missing": missing })),
@@ -416,6 +436,7 @@ mod tests {
             now: || 0,
             lan_ip: || Some(Ipv4Addr::new(192, 0, 2, 7)),
             start_page: |hub, _| hub.set_page_url(Some("http://192.0.2.7:8080".into())),
+            start_install: |_| {},
         }
     }
 
@@ -436,7 +457,7 @@ mod tests {
                     "api": 2,
                     "tailnet": { "state": "signed_out", "ip": null, "name": null, "login_url": null, "expired": false, "error": null },
                     "companion": { "running": false, "version": null, "shared": false, "ports": "closed" },
-                    "setup": { "step": "none", "url": null, "files": "missing", "config": "missing" },
+                    "setup": { "step": "none", "url": null, "files": "missing", "config": "missing", "install": null },
                     "users": [],
                 })
             )
@@ -473,23 +494,41 @@ mod tests {
     }
 
     #[test]
-    fn setup_runs_from_the_guide_to_the_restart() {
+    fn setup_runs_from_install_to_restart() {
         let p = places("api-setup");
         let tai = p.ur0_tai.clone();
+        std::fs::write(tai.join("config.txt"), "*KERNEL\n*main\n").unwrap();
         let api = api_at(p);
+
+        // Connect page still works on POST /setup without changing install step.
         let (status, body) = call(&api, "POST", "/setup", "");
-        assert_eq!((status, &body["step"], &body["url"]), (200, &json!("guide"), &json!("http://192.0.2.7:8080")));
+        assert_eq!((status, &body["step"], &body["url"]), (200, &json!("none"), &json!("http://192.0.2.7:8080")));
         assert_eq!(call(&api, "POST", "/setup/restart", "").1["missing"], json!(["files", "config"]));
-        std::fs::write(tai.join("vitacompanion.suprx"), b"u").unwrap();
-        std::fs::write(tai.join("vitacompanion_kernel.skprx"), b"k").unwrap();
-        let config = "*KERNEL\nur0:tai/vitacompanion_kernel.skprx\n*main\nur0:tai/vitacompanion.suprx\n";
-        std::fs::write(tai.join("config.txt"), config).unwrap();
-        let api = Api { now: || 5_000, ..api };
+
+        // Start install: 202 while running, DELETE /setup refused with 409.
+        let (status, body) = call(&api, "POST", "/setup/install", "");
+        assert_eq!(status, 202);
+        assert_eq!(body["step"], "installing");
+        assert_eq!(body["install"]["state"], "running");
+        assert_eq!(body["install"]["steps"][0]["state"], "running");
+        assert_eq!(call(&api, "DELETE", "/setup", "").0, 409);
+
+        // Run installer synchronously with a mock fetcher.
+        crate::install::run(api.hub, |_, _, _| Ok(b"plugin".to_vec()));
+        let (_, state) = call(&api, "GET", "/state", "");
+        assert_eq!(state["setup"]["step"], "ready");
+        assert_eq!(state["setup"]["files"], "ok");
+        assert_eq!(state["setup"]["config"], "ok");
+        assert_eq!(state["setup"]["install"]["state"], "ready");
+        assert_eq!(state["setup"]["install"]["steps"][2]["state"], "done");
+        assert_eq!(state["setup"]["install"]["steps"][3]["state"], "waiting");
+
         assert_eq!(call(&api, "POST", "/setup/restart", "").1["step"], "restarting");
         assert_eq!(call(&api, "DELETE", "/setup", "").1["step"], "none");
         assert_eq!(call(&api, "GET", "/state", "").1["users"], json!([]));
         let offline = Api { lan_ip: || None, ..api };
         assert_eq!(call(&offline, "POST", "/setup", "").0, 409);
+        assert_eq!(call(&offline, "POST", "/setup/install", "").0, 409);
     }
 
     #[test]
