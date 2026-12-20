@@ -11,6 +11,7 @@
 #include <psp2/net/net.h>
 #include <psp2/net/netctl.h>
 #include <psp2/power.h>
+#include <psp2/sharedfb.h>
 #include <psp2/sysmodule.h>
 #include <psp2/types.h>
 #include <string.h>
@@ -168,40 +169,37 @@ static int worker(SceSize args, void *argp)
     return 0;
 }
 
-/* A framebuffer for the display. Which memory a package of this kind may use
- * for one differs, so each is tried. */
-static uint32_t *open_display(void)
+/* An app with a memory budget has no frame of its own and draws into the one
+ * the shell shares. `index` is 1 while another app still holds it. */
+static SceUID open_display(void)
 {
-    static const struct {
-        SceKernelMemBlockType type;
-        SceSize size;
-    } kinds[] = {
-        { SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 0x240000 },
-        { SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW, 0x300000 },
-    };
-    for (unsigned i = 0; i < sizeof kinds / sizeof kinds[0]; i++) {
-        void *base = NULL;
-        SceUID block = sceKernelAllocMemBlock("screen", kinds[i].type, kinds[i].size, NULL);
-        int rc = block;
-        if (block >= 0 && (rc = sceKernelGetMemBlockBase(block, &base)) >= 0) {
-            SceDisplayFrameBuf fb;
-            memset(base, 0, SCREEN_W * SCREEN_H * 4);
-            memset(&fb, 0, sizeof fb);
-            fb.size = sizeof fb;
-            fb.base = base;
-            fb.pitch = SCREEN_W;
-            fb.pixelformat = SCE_DISPLAY_PIXELFORMAT_A8B8G8R8;
-            fb.width = SCREEN_W;
-            fb.height = SCREEN_H;
-            rc = sceDisplaySetFrameBuf(&fb, SCE_DISPLAY_SETBUF_NEXTFRAME);
-            if (rc >= 0)
-                return base;
+    SceUID id = -1;
+    for (int tries = 0; tries < 100; tries++) {
+        SceSharedFbInfo info;
+        memset(&info, 0, sizeof info);
+        id = sceSharedFbOpen(1);
+        if (id >= 0) {
+            sceSharedFbGetInfo(id, &info);
+            if (info.index != 1)
+                break;
+            sceSharedFbClose(id);
+            id = -1;
         }
-        say("launcher: framebuffer %u -> %08X", i, (unsigned)rc);
-        if (block >= 0)
-            sceKernelFreeMemBlock(block);
+        sceKernelDelayThread(50 * 1000);
     }
-    return NULL;
+    say("launcher: shared frame -> %08X", (unsigned)id);
+    return id;
+}
+
+static void show(SceUID display, const Ui *ui)
+{
+    SceSharedFbInfo info;
+    memset(&info, 0, sizeof info);
+    if (sceSharedFbBegin(display, &info) < 0)
+        return;
+    info.vsync = 1;
+    screen_draw(info.index == 1 ? info.fb_base : info.fb_base2, info.stride, ui);
+    sceSharedFbEnd(display);
 }
 
 static void log_memory(void)
@@ -242,13 +240,14 @@ int main(void)
     static Ui now, shown;
     unsigned held = ~0u; /* what is held at the launch doesn't count */
     int is_drawn = 0;
-    uint32_t *fb;
+    int idle = 0; /* refreshes since the last drawing */
+    SceUID display;
     SceUID thread;
 
     g_lock = sceKernelCreateSema("ui", 0, 1, 1, NULL);
     ui_init(&g_ui);
     open_network();
-    fb = open_display();
+    display = open_display();
     if (!font_open())
         say("launcher: the system font can't be opened");
     log_memory();
@@ -269,10 +268,12 @@ int main(void)
                 ui_press(&g_ui, keys[i].btn);
         now = g_ui;
         unlock();
-        if (fb && (!is_drawn || memcmp(&now, &shown, sizeof now) != 0)) {
-            screen_draw(fb, SCREEN_W, &now);
+        /* Once a second as well, in case another app has drawn over it. */
+        if (display >= 0 && (!is_drawn || ++idle >= 60 || memcmp(&now, &shown, sizeof now) != 0)) {
+            show(display, &now);
             shown = now;
             is_drawn = 1;
+            idle = 0;
         }
         sceDisplayWaitVblankStart();
     }

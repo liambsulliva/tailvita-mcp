@@ -31,7 +31,7 @@
 static uint32_t g_strip[SCREEN_W * STRIP_H];
 static int g_top; /* the strip's first row on the screen */
 
-#define CACHE_SIZE 192
+#define CACHE_SIZE 256 /* a power of two, and more than the screens use */
 typedef struct {
     uint16_t c;
     uint8_t size, is_bold;
@@ -40,25 +40,26 @@ typedef struct {
 } Cached;
 
 static Cached *g_cache;
-static int g_cached;
 
 static const Glyph *glyph(uint16_t c, int size, int is_bold)
 {
+    unsigned at = (c * 31 + size * 7 + is_bold) % CACHE_SIZE;
     Cached *slot;
-    for (int i = 0; i < g_cached; i++)
-        if (g_cache[i].c == c && g_cache[i].size == size && g_cache[i].is_bold == is_bold)
-            return &g_cache[i].glyph;
-    if (!g_cache && !(g_cache = malloc(CACHE_SIZE * sizeof *g_cache)))
+    if (!g_cache && !(g_cache = calloc(CACHE_SIZE, sizeof *g_cache)))
         return NULL;
-    if (g_cached == CACHE_SIZE)
-        g_cached = 0;
-    slot = &g_cache[g_cached];
+    for (int i = 0; i < CACHE_SIZE; i++, at = (at + 1) % CACHE_SIZE) {
+        slot = &g_cache[at];
+        if (slot->c == c && slot->size == size && slot->is_bold == is_bold)
+            return &slot->glyph;
+        if (!slot->c)
+            break;
+    }
+    slot = &g_cache[at];
     if (!font_render(c, size, is_bold, &slot->glyph, slot->alpha))
         return NULL;
     slot->c = c;
     slot->size = size;
     slot->is_bold = is_bold;
-    g_cached++;
     return &slot->glyph;
 }
 
@@ -72,18 +73,24 @@ static void put(int x, int y, uint32_t color, unsigned alpha)
     d = *p;
     for (int s = 0; s < 24; s += 8) {
         unsigned a = (color >> s) & 0xFF, b = (d >> s) & 0xFF;
-        out |= ((a * alpha + b * (255 - alpha) + 127) / 255) << s;
+        out |= ((a * alpha + b * (255 - alpha) + 128) * 257 >> 16) << s;
     }
     *p = out;
 }
 
+/* Always inside the screen's width. */
 static void fill(int x, int y, int w, int h, uint32_t color, unsigned alpha)
 {
     int from = y < g_top ? g_top : y;
     int to = y + h > g_top + STRIP_H ? g_top + STRIP_H : y + h;
-    for (int j = from; j < to; j++)
+    for (int j = from; j < to; j++) {
+        uint32_t *row = &g_strip[(j - g_top) * SCREEN_W];
         for (int i = x; i < x + w; i++)
-            put(i, j, color, alpha);
+            if (alpha == 255)
+                row[i] = 0xFF000000 | color;
+            else
+                put(i, j, color, alpha);
+    }
 }
 
 /* The next character. The screen's own words need nothing past U+FFFF. */
@@ -113,13 +120,14 @@ static int text_width(const char *text, int size, int is_bold)
 static void text_at(int x, int y, const char *text, int size, int is_bold, uint32_t color, int max_w)
 {
     static const char dots[] = "\xE2\x80\xA6";
-    int is_cut = text_width(text, size, is_bold) > max_w;
-    int room = (max_w - (is_cut ? text_width(dots, size, is_bold) : 0)) * 64;
-    const Glyph *h = glyph('H', size, is_bold);
-    int base = y + (h ? (h->top + 1) / 2 : size / 3);
-    int pen = 0;
+    const Glyph *h;
+    int is_cut, room, base, pen = 0;
     if (y + size < g_top || y - size > g_top + STRIP_H)
         return;
+    is_cut = text_width(text, size, is_bold) > max_w;
+    room = (max_w - (is_cut ? text_width(dots, size, is_bold) : 0)) * 64;
+    h = glyph('H', size, is_bold);
+    base = y + (h ? (h->top + 1) / 2 : size / 3);
     while (*text) {
         const char *from = text;
         const Glyph *g = glyph(next_char(&text), size, is_bold);
@@ -142,6 +150,8 @@ static void text_at(int x, int y, const char *text, int size, int is_bold, uint3
  * neither. `x` is the left edge of an 11 px box. */
 static void button_mark(int x, int y, int is_circle)
 {
+    if (y + 6 < g_top || y - 6 >= g_top + STRIP_H)
+        return;
     for (int j = -6; j <= 6; j++)
         for (int i = -6; i <= 6; i++) {
             int hits = 0;

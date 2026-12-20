@@ -12,8 +12,8 @@ project(tailnet_daemon_launcher C)
 include("${VITASDK}/share/vita.cmake" REQUIRED)
 
 # The app in the bubble. It is a system-mode app with a budget, so it can open
-# beside a running game: 2.25 MiB for the frame, 1.5 MiB of heap, the program
-# with its strip and network memory, and the system's font library.
+# beside a running game. Such an app draws into the shell's frame and has none
+# of its own.
 add_executable(launcher app/main.c app/ui.c app/json.c app/screen.c app/font_pvf.c app/api.c app/start.c
   vendor/qrcodegen.c)
 target_compile_options(launcher PRIVATE -Wall -Wextra -O2 -std=gnu11)
@@ -30,7 +30,7 @@ target_link_libraries(launcher
   ScePower_stub
   ScePvf_stub
   SceSysmodule_stub)
-vita_create_self(eboot.bin launcher UNSAFE MEMSIZE 8192)
+vita_create_self(eboot.bin launcher UNSAFE MEMSIZE 6144)
 
 # The SceShell hook. Its name has its version (shell_module.c). After the launcher's SELF: vita.cmake's CONFIG argument
 # leaks into later vita_create_self calls.
