@@ -151,7 +151,7 @@ void ui_state(Ui *ui, const State *state, int elapsed_ms)
             ui->has_seen_sign_in = 1;
         } else if (is_signed_in(ui)) {
             ui->overlay = OVERLAY_NONE;
-            ui->index = 0;
+            ui->row = -1;
             if (ui->is_companion_next)
                 go_companion(ui);
             ui->is_companion_next = 0;
@@ -170,7 +170,7 @@ void ui_service(Ui *ui, Service service)
     if (ui->service == service)
         return;
     ui->service = service;
-    ui->index = 0;
+    ui->row = -1;
     if (service != SERVICE_RUNNING) {
         ui->overlay = OVERLAY_NONE;
         ui->is_companion_next = 0;
@@ -189,7 +189,7 @@ static void start(Ui *ui)
 void ui_wifi(Ui *ui, int is_on)
 {
     if (ui->is_wifi_on != is_on)
-        ui->index = 0;
+        ui->row = -1;
     ui->is_wifi_on = is_on;
     if (is_on && !ui->has_started)
         start(ui);
@@ -201,7 +201,7 @@ void ui_done(Ui *ui, Command cmd, int status)
     switch (cmd) {
     case CMD_LOGOUT:
         ui->is_signing_out = 0;
-        ui->index = 0;
+        ui->row = -1;
         if (!ok)
             show_notice(ui, "Still signed in", "Tailscale didn't confirm it, so try again.");
         break;
@@ -260,6 +260,14 @@ int ui_rows(const Ui *ui, Row rows[UI_MAX_ROWS])
         rows[n++] = (Row){ ROW_SIGN_OUT, "Sign out", NULL };
     rows[n++] = (Row){ ROW_STOP, "Stop", NULL };
     return n;
+}
+
+int ui_index(const Ui *ui, const Row *rows, int count)
+{
+    for (int i = 0; i < count; i++)
+        if ((int)rows[i].id == ui->row)
+            return i;
+    return 0;
 }
 
 void ui_status(const Ui *ui, char *out, size_t size)
@@ -459,7 +467,7 @@ static void dismiss(Ui *ui)
 void ui_press(Ui *ui, Button btn)
 {
     Row rows[UI_MAX_ROWS];
-    int count;
+    int count, index;
     if (ui->overlay != OVERLAY_NONE) {
         if (btn == BTN_CROSS)
             confirm(ui);
@@ -470,12 +478,11 @@ void ui_press(Ui *ui, Button btn)
     count = ui_rows(ui, rows);
     if (!count)
         return;
-    if (ui->index >= count)
-        ui->index = count - 1;
+    index = ui_index(ui, rows, count);
     if (btn == BTN_UP)
-        ui->index = (ui->index + count - 1) % count;
+        ui->row = rows[(index + count - 1) % count].id;
     else if (btn == BTN_DOWN)
-        ui->index = (ui->index + 1) % count;
+        ui->row = rows[(index + 1) % count].id;
     else if (btn == BTN_CROSS)
-        run_row(ui, rows[ui->index].id);
+        run_row(ui, rows[index].id);
 }

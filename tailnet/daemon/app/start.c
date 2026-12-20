@@ -27,15 +27,13 @@
 
 #define DIR_PATH "ux0:data/tailnet-listener"
 #define LOG_PATH DIR_PATH "/launcher.log"
-/* test/starter builds this file as another app, which takes the module from
- * Tailnet MCP's folder and leaves the kernel helper alone. */
-#ifndef MOD_SRC
-#define MOD_SRC  "app0:tailnet_shell.suprx"
-#endif
+/* Not app0:. The service is part of this package, and once it ends the app gets
+ * 80010013 for everything under app0: until it is opened again. */
+#define MOD_SRC  "ux0:app/TVIT00013/tailnet_shell.suprx"
 #define MOD_DST  DIR_PATH "/tailnet_shell.suprx"
 /* Leave SceShell alone when this file exists. */
 #define NO_HOOK  DIR_PATH "/no-shell-module"
-#define CAP_SRC  "app0:tailnet_capture.skprx"
+#define CAP_SRC  "ux0:app/TVIT00013/tailnet_capture.skprx"
 #define CAP_DST  DIR_PATH "/tailnet_capture.skprx"
 /* Written once the kernel helper is loaded; holds SceShell's pid. The 2
  * matches the helper's interface generation (tailnet_capture.yml). The

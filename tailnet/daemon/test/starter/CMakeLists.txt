@@ -6,7 +6,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 # A test app, never released: cmake -S test/starter -B build/starter && cmake --build build/starter
 add_executable(starter main.c ../../app/start.c ../../app/api.c ../../app/ui.c ../../app/json.c)
 target_compile_options(starter PRIVATE -Wall -Wextra -O2 -std=gnu11)
-target_compile_definitions(starter PRIVATE WITHOUT_CAPTURE MOD_SRC="ux0:app/TVIT00013/tailnet_shell.suprx")
+target_compile_definitions(starter PRIVATE WITHOUT_CAPTURE)
 # Room for vita-elf-create's data, as in ../../../build.rs.
 target_link_options(starter PRIVATE -Wl,--defsym,__sce_headroom=0x1000)
 target_link_libraries(starter

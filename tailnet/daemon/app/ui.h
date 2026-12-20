@@ -95,7 +95,7 @@ typedef struct {
     int is_supported;
     int is_update_pending; /* the SceShell module is from an older version */
     int has_started;       /* started by itself once since the launch */
-    int index;
+    int row; /* the selected RowId, so that it stays selected when rows come and go, or -1 for the first */
     Overlay overlay;
     const char *notice_title;
     const char *notice;
@@ -131,6 +131,8 @@ void ui_done(Ui *ui, Command cmd, int status);
 int ui_next(Ui *ui, Command *cmd);
 
 int ui_rows(const Ui *ui, Row rows[UI_MAX_ROWS]);
+/* Where the selected row is, or 0 when it is gone. */
+int ui_index(const Ui *ui, const Row *rows, int count);
 void ui_status(const Ui *ui, char *out, size_t size);
 /* Returns 0 when no dialog is open. */
 int ui_dialog(const Ui *ui, Dialog *out);

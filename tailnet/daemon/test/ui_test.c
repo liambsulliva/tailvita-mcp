@@ -83,7 +83,7 @@ static void choose(const char *label)
     int n = ui_rows(&ui, r);
     for (int i = 0; i < n; i++)
         if (strcmp(r[i].label, label) == 0) {
-            ui.index = i;
+            ui.row = r[i].id;
             ui_press(&ui, BTN_CROSS);
             return;
         }
@@ -352,15 +352,26 @@ static void test_states(void)
     strcpy(st.error, "the Tailscale config can't be read");
     poll();
     STATUS("the Tailscale config can't be read");
-    /* Moving wraps, and a shorter list keeps the marker inside. */
+    /* Moving wraps, and the selected row stays selected when the list changes. */
     signed_in();
     launch();
     ui_press(&ui, BTN_UP);
-    assert(ui.index == 2);
+    assert(ui.row == ROW_STOP);
     signed_out();
     poll();
     ui_press(&ui, BTN_DOWN);
-    assert(ui.index == 0);
+    assert(ui.row == ROW_COMPANION);
+    signed_in();
+    st.tailnet = TAILNET_CONNECTING;
+    st.is_shared = 1;
+    launch();
+    ROWS("VitaCompanion over Tailnet=On, Connect a computer, Stop");
+    ui_press(&ui, BTN_UP);
+    st.tailnet = TAILNET_UP;
+    poll();
+    ROWS("VitaCompanion over Tailnet=On, Connect a computer, Sign out, Stop");
+    ui_press(&ui, BTN_CROSS);
+    TITLE("Stop Tailnet MCP?");
 }
 
 int main(void)

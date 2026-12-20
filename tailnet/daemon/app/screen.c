@@ -273,7 +273,7 @@ static void draw_strip(const Ui *ui)
     Row rows[UI_MAX_ROWS];
     Dialog d;
     int count = ui_rows(ui, rows);
-    int index = ui->index >= count ? count - 1 : ui->index;
+    int index = ui_index(ui, rows, count);
     int title_w = text_width("Tailnet MCP", BODY, 1);
     int room = SCREEN_W - 2 * PAD_X - title_w - PAD_X;
     int w;
