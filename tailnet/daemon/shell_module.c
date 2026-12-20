@@ -7,7 +7,15 @@
  *    SceShell's module NID, and the same replacement (run the original, then
  *    return 0). An unknown SceShell build is left alone.
  *
- * 2. Watchdog. Starting such a game ends every background service, and the
+ * 2. Keeping the service without its app. SceShell ends a background service
+ *    when its app closes, and within a second of a start while the app is not
+ *    open (both seen on 3.65, 2026-12-20). It does so by name, through
+ *    sceAppMgrDestroyAppByName. The module hooks SceShell's import of that
+ *    call and drops it for our service while KEEP_PATH exists. Other apps are
+ *    ended as before, VitaCompanion's `quit` has its own import, and a game
+ *    that needs the memory ends the service through the kernel.
+ *
+ * 3. Watchdog. Starting such a game ends every background service, and the
  *    system may end one again when memory runs short. While KEEP_PATH exists,
  *    one small thread checks every POLL_SEC seconds whether the service is
  *    running and starts it again after it has been gone for GONE_POLLS
@@ -18,7 +26,7 @@
  *    STEADY_POLLS checks. Before each start the titles that are running are
  *    logged, to show what the service could not start beside.
  *
- * 3. First start. An app does not start the service itself: it leaves
+ * 4. First start. An app does not start the service itself: it leaves
  *    START_NOW and stays open, and the watchdog starts the service within a
  *    second.
  *
@@ -64,8 +72,10 @@
 #define FOLLOW_MS      5000
 #define FOLLOW_STEP_MS 250
 
-static SceUID g_hook = -1;
-static tai_hook_ref_t g_ref;
+#define DESTROY_BY_NAME_NID 0x4570DC15
+
+static SceUID g_hook = -1, g_destroy_hook = -1;
+static tai_hook_ref_t g_ref, g_destroy_ref;
 
 static void say(const char *msg)
 {
@@ -81,6 +91,16 @@ static int budget_check_patched(void *a1, int a2, int a3)
 {
     TAI_CONTINUE(int, g_ref, a1, a2, a3);
     return 0;
+}
+
+static int destroy_by_name_patched(const char *name)
+{
+    SceIoStat st;
+    if (name && sceClibStrncmp(name, SERVICE_ID, sizeof SERVICE_ID) == 0 && sceIoGetstat(KEEP_PATH, &st) >= 0) {
+        say("shell: kept the service when SceShell wanted to end it");
+        return 0;
+    }
+    return TAI_CONTINUE(int, g_destroy_ref, name);
 }
 
 /* How many modules called `name` this process holds. */
@@ -286,6 +306,14 @@ int module_start(SceSize argc, const void *args)
     if (g_hook < 0)
         return SCE_KERNEL_START_NO_RESIDENT;
 
+    g_destroy_hook = taiHookFunctionImport(&g_destroy_ref, "SceShell", TAI_ANY_LIBRARY, DESTROY_BY_NAME_NID,
+                                           destroy_by_name_patched);
+    if (g_destroy_hook < 0) {
+        sceClibSnprintf(line, sizeof line, "shell: the service needs Tailnet MCP open (hook %08X)",
+                        (unsigned)g_destroy_hook);
+        say(line);
+    }
+
     SceUID thid = sceKernelCreateThread("tailnet_watchdog", watchdog_main, 0xA0, 16 * 1024, 0, 0, NULL);
     if (thid < 0 || sceKernelStartThread(thid, 0, NULL) < 0)
         say("shell: watchdog thread failed to start; no automatic restarts");
@@ -298,6 +326,8 @@ int module_stop(SceSize argc, const void *args)
 {
     (void)argc;
     (void)args;
+    if (g_destroy_hook >= 0)
+        taiHookRelease(g_destroy_hook, g_destroy_ref);
     if (g_hook >= 0)
         taiHookRelease(g_hook, g_ref);
     return SCE_KERNEL_STOP_SUCCESS;

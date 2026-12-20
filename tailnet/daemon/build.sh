@@ -47,6 +47,8 @@ MEMSIZE_KB=15360
 ATTRIBUTE=3
 
 echo "==> app, SceShell module, kernel capture helper"
+# vita.cmake keeps SELF flags in the cache, so an old folder can change the build.
+rm -rf "$OUT/cmake"
 cmake -S "$HERE" -B "$OUT/cmake" >/dev/null
 cmake --build "$OUT/cmake" -j2 >/dev/null
 
