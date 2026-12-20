@@ -36,7 +36,7 @@ test("the request carries the size, and bad options are refused", () => {
   assert.throws(() => buildRequest({ size: "640x360" }), /multiples of 16/);
   assert.throws(() => buildRequest({ rate: "45" }), /30 or 60/);
   assert.throws(() => buildRequest({ cpu: "1" }), /any or 0/);
-  assert.deepEqual([request.cpu, buildRequest({ cpu: "0" }).cpu], [undefined, "0"]);
+  assert.deepEqual([request.cpu, buildRequest({ cpu: "any" }).cpu], ["0", undefined]);
   assert.throws(() => buildRequest({ bits: "2M" }), /whole number/);
   assert.throws(() => buildRequest({ name: "../app" }), /--name/);
 });

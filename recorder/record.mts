@@ -28,7 +28,7 @@ const PULL_LIMIT = 1_200_000_000; // about 10 minutes over Wi-Fi
 
 const USAGE = `Usage: node record.mts COMMAND
 
-  start [--name NAME] [--size WIDTHxHEIGHT] [--rate 60|30] [--bits N] [--cpu any|0] [--wait S]
+  start [--name NAME] [--size WIDTHxHEIGHT] [--rate 60|30] [--bits N] [--cpu 0|any] [--wait S]
                         record the running app, which must load recorder_app.suprx itself.
                         --wait leaves the request for an app that opens in the next S seconds
   status                what the recorder is doing, with its loss counters
@@ -103,7 +103,7 @@ export interface StartOptions {
   wait?: string;
 }
 
-export const buildRequest = ({ name, size = "480x272", rate = "60", bits, cpu = "any", wait }: StartOptions, now = new Date()) => {
+export const buildRequest = ({ name, size = "480x272", rate = "60", bits, cpu = "0", wait }: StartOptions, now = new Date()) => {
   const [, width, height] = (/^(\d+)x(\d+)$/.exec(size) ?? []).map(Number);
   if (!width || width % 16 || height % 16 || width < 64 || width > 960 || height < 64 || height > 576)
     throw new Error("--size takes multiples of 16, from 64x64 to 960x576, such as 480x272.");
