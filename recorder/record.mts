@@ -37,7 +37,8 @@ const USAGE = `Usage: node record.mts COMMAND
   pull NAME DIR [--slow-ok]   copy a recording to DIR/NAME, keeping parts that are already there
   check DIR             read a pulled recording and report every loss
   convert DIR [FILE.mp4]      write the MP4 and a JSON report
-  test [--seconds N] [--rate 60|30]   open the Recorder Test app with its numbered pictures
+  test [--seconds N] [--rate 60|30] [--busy MS]   open the Recorder Test app with its numbered pictures.
+                        --busy blocks CPU 1 and 2 for MS at a time, as a game's sound decoding does
   test-check DIR [LOG]  look for missing pictures and late sound in a recording of the test pattern`;
 
 const withFtp = async <Result,>(device: Device, use: (connection: Ftp) => Promise<Result>) => {
@@ -179,7 +180,7 @@ const main = async (argv: string[]) => {
     allowPositionals: true,
     options: {
       name: { type: "string" }, size: { type: "string" }, rate: { type: "string" },
-      bits: { type: "string" }, wait: { type: "string" }, seconds: { type: "string" },
+      bits: { type: "string" }, wait: { type: "string" }, seconds: { type: "string" }, busy: { type: "string" },
       "slow-ok": { type: "boolean" },
     },
   });
@@ -215,7 +216,7 @@ const main = async (argv: string[]) => {
     else if (command === "pull" && operands.length === 2 && operands[0] === basename(operands[0]))
       print(await pull(device, operands[0], operands[1], Boolean(values["slow-ok"]), print));
     else if (command === "test" && !operands.length) {
-      await putText(device, "test", `seconds=${Number(values.seconds ?? 60)}\nfps=${values.rate === "30" ? 30 : 60}\n`);
+      await putText(device, "test", `seconds=${Number(values.seconds ?? 60)}\nfps=${values.rate === "30" ? 30 : 60}\nbusy=${Number(values.busy ?? 0)}\n`);
       print((await device.launch(TEST_APP)).join(" "));
     } else throw new Error(USAGE);
   } finally {

@@ -31,7 +31,8 @@
 #define SCREEN_PRIORITY 64
 #define ENCODER_PRIORITY 65
 #define WRITER_PRIORITY 96
-#define CONTROL_PRIORITY 160
+#define CONTROL_PRIORITY 97 // above the app's usual 160, so the app can't interrupt it while it holds the ring
+#define RECORDER_CPU SCE_KERNEL_CPU_MASK_USER_0 // sound threads that decode for long usually run on 1 and 2
 #define NID_AUDIO_OUTPUT 0x02DB3F5F
 #define NID_AUDIO_VOLUME 0x64167F11
 #define NID_SET_FRAME_BUFFER 0x7A410B64
@@ -552,7 +553,7 @@ static int writer_thread(SceSize size, void *arguments)
 
 static SceUID start_thread(const char *name, SceKernelThreadEntry entry, int priority, void *argument, int bytes)
 {
-    SceUID thread = sceKernelCreateThread(name, entry, priority, 0x10000, 0, 0, NULL);
+    SceUID thread = sceKernelCreateThread(name, entry, priority, 0x10000, 0, RECORDER_CPU, NULL);
     if (thread >= 0)
         sceKernelStartThread(thread, bytes, argument);
     return thread;

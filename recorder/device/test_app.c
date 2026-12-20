@@ -131,7 +131,21 @@ static void draw(uint32_t *pixels, const uint32_t *scene, int number)
          number % TEST_FLASH_PICTURES < TEST_FLASH_LENGTH ? 0xFFFFFFFF : 0xFF000000);
 }
 
-static void draw_test_pattern(int seconds, int refreshes)
+//* keeps one CPU busy at the highest priority now and then, as a sound thread does while it decodes
+static int busy_thread(SceSize size, void *arguments)
+{
+    const int *busy_ms = arguments;
+
+    while (!is_done) {
+        sceKernelDelayThread((700 + rand() % 600) * 1000);
+        uint64_t until = sceKernelGetProcessTimeWide() + *busy_ms * 1000;
+        while (sceKernelGetProcessTimeWide() < until)
+            ;
+    }
+    return sceKernelExitThread(0);
+}
+
+static void draw_test_pattern(int seconds, int refreshes, int busy_ms)
 {
     uint32_t *buffers;
     const struct beeper *arguments[2] = { &beepers[0], &beepers[1] };
@@ -148,6 +162,11 @@ static void draw_test_pattern(int seconds, int refreshes)
     for (int which = 0; which < 2; which++) {
         SceUID thread = sceKernelCreateThread("test_beep", beep_thread, 64, 0x4000, 0, 0, NULL);
         sceKernelStartThread(thread, sizeof arguments[which], &arguments[which]);
+    }
+
+    for (int cpu = 1; busy_ms && cpu <= 2; cpu++) {
+        SceUID thread = sceKernelCreateThread("test_busy", busy_thread, 64, 0x4000, 0, SCE_KERNEL_CPU_MASK_USER_0 << cpu, NULL);
+        sceKernelStartThread(thread, sizeof busy_ms, &busy_ms);
     }
 
     draw(buffers, scene, 0);
@@ -199,7 +218,8 @@ int main(void)
 
     sceKernelLoadStartModule("app0:recorder_app.suprx", 0, NULL, 0, NULL, NULL);
     take_text(TEST_PATH, settings, sizeof settings);
-    draw_test_pattern(read_number(settings, "seconds", 60), read_number(settings, "fps", 60) == 30 ? 2 : 1);
+    draw_test_pattern(read_number(settings, "seconds", 60), read_number(settings, "fps", 60) == 30 ? 2 : 1,
+                      read_number(settings, "busy", 0));
     sceKernelExitProcess(0);
     return 0;
 }
