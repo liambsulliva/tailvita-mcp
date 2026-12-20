@@ -391,6 +391,10 @@ part of the API version. Tailnet MCP follows the same steps.
 7. Wait up to 30 s for a new token file and a `200` from `GET /state`.
 8. Send `POST /app`, `POST /setup` or `POST /forward` within 60 s.
 
+Once the service runs it needs no open app, and Tailnet MCP doesn't have to be
+open at all. The module keeps SceShell from ending the service while
+`keepalive` exists. Without the module, SceShell ends it within seconds.
+
 Stay open until step 7 is done. On 2026-11-24 the Vita rebooted three times
 when the service came up while the app that started it was closing.
 

@@ -120,7 +120,7 @@ while something uses it and ends 60 s after the last use
 
 The Vita ends every background service when an enlarged-memory game starts
 (Ghost Trick is one), and SceShell then refuses to start one beside the game.
-The SceShell module does two things about that. Its launch hook (the one
+The SceShell module does three things about that. Its launch hook (the one
 GrapheneCt's LowMemMode installs) makes the refused start pass. Its watchdog
 checks every 5 s and starts the service again once it has been gone for
 15 s, while `ux0:data/tailnet-listener/keepalive` exists. The app that starts
@@ -128,6 +128,14 @@ the service writes that file, and the service removes it when it ends on
 purpose. Measured: the
 tailnet is back about 25 s after a game launch, with nobody touching the
 Vita.
+
+The third is for SceShell itself, which ends the service by name in two cases:
+when Tailnet MCP closes, and within a second of a start while Tailnet MCP isn't
+open. The module makes SceShell skip that call for TVIT00014 while `keepalive`
+exists, and logs `shell: kept the service when SceShell wanted to end it`. A
+game that ends the service does it through the kernel, so that case is still the
+watchdog's. Measured on firmware 3.65 on 2026-12-20. Without this, VitDirStat
+couldn't start the service.
 
 The app does not start the service itself. It leaves `start-now`, and the
 watchdog starts the service within a second. The app has to stay open until
@@ -248,16 +256,6 @@ On 2026-11-20, with the build before 1.0.0. The tests for 1.0.0 are in
 
 Open:
 
-- Twice the service ended and then every start by the watchdog reported
-  success but the service never came up (no log line, no crash dump), 6
-  times the first time and 35 the second, until the bubble was opened
-  again. Both followed something being done on the Vita by hand (a crash
-  dialog the first time, a change of Wi-Fi network the second). The likely
-  cause is that the service only runs while the launcher's LiveArea card is
-  open: closing that card is the system's own way to end a background
-  service. Not confirmed. The watchdog no longer gives up: the wait between
-  starts doubles from 15 s to 5 min (that module is replaced at the next
-  reboot).
 - 2026-11-24, three times: the Vita rebooted (no crash dump) while a file
   of more than about 300 KB went through the tailnet FTP forward. Once it
   was about a second after a 2.1 MB upload ended and the next file's data
