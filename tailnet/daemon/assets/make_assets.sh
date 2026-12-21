@@ -24,5 +24,6 @@ convert -size 840x500 "xc:$BG" \
 
 convert -size 280x158 "xc:$BG" \
   \( -size 128x128 xc:none "${GLYPH[@]}" -resize 72x72 \) -geometry +22+43 -composite \
-  -font "$FONT" -fill "$TEXT" -pointsize 20 -annotate +104+86 "Tailvita-MCP" \
+  -font "$FONT" -fill "$TEXT" -pointsize 26 -annotate +108+76 "Tailvita" \
+  -font "$FONT" -fill "$NODE" -pointsize 26 -annotate +108+108 "MCP" \
   -colors 64 PNG8:startup.png
