@@ -23,6 +23,7 @@ node record.mts convert ~/recordings/run-1
 | `--size 480x272` | Picture size, in multiples of 16. The size the encoder can keep up with depends on the app's picture rate, see below. |
 | `--rate 30` | Takes every second picture of a 60-a-second app. The pictures it leaves out count as a loss. |
 | `--bits 2500000` | Video bits a second at 60 pictures a second. |
+| `--cpu any` | Lets the recorder run on every CPU the app may use. By default it stays on CPU 0, away from the sound threads that many games keep on CPU 1 and 2. |
 | `--wait 120` | Leaves the request for an app that opens in the next 120 seconds. |
 
 **Long recordings.** The recorder starts a new part about every 128 MB, or 8 minutes, and makes sure everything is on the card every 10 seconds. If the app crashes, only the last seconds are missing, and `convert` reads the rest. `status` is one small read over FTP, and 16 of them in under 4 minutes cost no picture. The recorder stops by itself when the card has less than 512 MB left. `pull` refuses a copy of more than 10 minutes unless it gets `--slow-ok`. Instead, copy `data/screen-recorder/recordings/<name>` over USB and convert that folder.
@@ -64,7 +65,9 @@ In Ghost Trick's debug build, across a chapter load:
 
 An app that is meant to run at 30 pictures a second may hand over more. Compare `flips` in `status` with the time recorded before you choose 640x368.
 
-- **Space.** Both sizes wrote about 0.26 MB a second, or just under 1 GB an hour.
+- **Busy CPUs.** A thread at priority 64 that works for long without a pause holds up the recorder on the same CPU. With CPU 1 and 2 blocked for 400 ms at a time, the recorder lost pictures with `--cpu any` and none on CPU 0. An app should keep such threads off CPU 0. The recorder itself uses about 1.1 ms of CPU time for each picture.
+- **Longest recording.** Ghost Trick's whole route, 8 hours and 50 minutes at 480x272, lost 3 of 1,868,266 pictures on `--cpu any`. The game was setting up its music decoder on the encoder's CPU at that moment. No run that long has been made on CPU 0.
+- **Space.** Both sizes wrote about 0.26 MB a second, or just under 1 GB an hour. The whole route took 6.6 GB.
 - **Sync.** Over a 10.5-minute recording, beeps stayed within 0.3 ms of a fixed offset from the app's own log. The converter assumes a buffer starts to play at most 22 ms after the app hands it over. That figure comes from Ghost Trick, so the true offset in another app may differ.
 - **Card stalls.** The 4 MB buffer holds about 15 seconds. The longest write in 10.5 minutes took 0.32 seconds, in an app that loads nothing itself.
 - **Sleep and the home screen.** The recorder is written to reopen its file after the Vita sleeps, and counts a visit to the home screen as a pause. Neither has been tested.

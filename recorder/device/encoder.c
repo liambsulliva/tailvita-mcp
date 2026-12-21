@@ -6,6 +6,8 @@
 
 #define CODEC_ALIGNMENT 0x40000u
 #define MEGABYTE 0x100000u
+#define VIDEO_MEMORY (15 * MEGABYTE / 2) // the app leaves 8 MB free
+#define FEWEST_PICTURES 6
 #define NOMINAL_RATE 30 // the encoder refuses a higher declared rate, but takes pictures faster
 #define OUT_OF_MEMORY ((int)0x80F80001)
 #define ROUND_UP(value, step) (((value) + (step) - 1) & ~((step) - 1))
@@ -140,13 +142,19 @@ int encoder_open(struct encoder *encoder, int width, int height, int rate, int b
         return OUT_OF_MEMORY;
 
     encoder->step = "picture_memory";
-    result = take_contiguous(&encoder->pictures, picture_bytes * ENCODER_PICTURES);
+    // the more pictures can wait, the longer the encoder may be held up before one is lost
+    encoder->picture_count = (VIDEO_MEMORY - encoder->codec.bytes) / picture_bytes;
+    if (encoder->picture_count > ENCODER_PICTURES)
+        encoder->picture_count = ENCODER_PICTURES;
+    if (encoder->codec.bytes >= VIDEO_MEMORY || encoder->picture_count < FEWEST_PICTURES)
+        encoder->picture_count = FEWEST_PICTURES;
+    result = take_contiguous(&encoder->pictures, picture_bytes * encoder->picture_count);
     if (result < 0)
         return result;
     // the pictures only had to pass the check, the app still writes to them
     sceCodecEngineCloseUnmapMemBlock(encoder->pictures.opened);
     encoder->pictures.opened = 0;
-    for (int index = 0; index < ENCODER_PICTURES; index++)
+    for (int index = 0; index < encoder->picture_count; index++)
         encoder->picture[index] = (uint8_t *)encoder->pictures.base + index * picture_bytes;
 
     encoder->step = "unit_memory";

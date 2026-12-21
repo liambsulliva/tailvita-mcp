@@ -30,7 +30,7 @@ struct pack_header {
     uint32_t a;        // video refresh counter, or audio frames in the block
     uint32_t b;        // video picture number, or audio sample rate
     uint32_t c;        // audio channels, port type, then left and right volume, a byte each
-    uint32_t d;        // microseconds the audio submit blocked
+    uint32_t d;        // microseconds the audio submit blocked, or the encoder took
 };
 
 struct pack_ring {
