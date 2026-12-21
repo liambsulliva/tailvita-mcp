@@ -1,5 +1,9 @@
 //! Downloads and installs pinned VitaCompanion 1.08 plugins into `ur0:tai`
 //! and registers them in the active taiHEN config.
+//!
+//! The user plugin is the slim build in `daemon/vitacompanion/`, which every
+//! release carries. On 2026-12-20 the original 1.08, which reserves 1 MiB in
+//! SceShell, left a Vita with nine other `*main` plugins stuck at boot.
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -20,12 +24,22 @@ use crate::tai;
 
 pub const VERSION: &str = "1.08";
 
-const USER_URL: &str = "https://github.com/devnoname120/vitacompanion/releases/download/1.08/vitacompanion.suprx";
-const USER_SIZE: usize = 44_680;
-const USER_SHA256: &str = "88e212423c8594dc0509e62d0a11ed1569750d2b759cc88bd1af814da630d085";
+macro_rules! release_file {
+    ($name:literal) => {
+        concat!(
+            "https://github.com/liambsulliva/tailvita-mcp/releases/download/v",
+            env!("CARGO_PKG_VERSION"),
+            "/",
+            $name
+        )
+    };
+}
 
-const KERNEL_URL: &str =
-    "https://github.com/devnoname120/vitacompanion/releases/download/1.08/vitacompanion_kernel.skprx";
+const USER_URL: &str = release_file!("vitacompanion.suprx");
+const USER_SIZE: usize = 44_680;
+const USER_SHA256: &str = "00c553ac3f607e8b0cf6667f6a49f8d00ac7b3ce8486e9765daad2debd818403";
+
+const KERNEL_URL: &str = release_file!("vitacompanion_kernel.skprx");
 const KERNEL_SIZE: usize = 8_415;
 const KERNEL_SHA256: &str = "3f83ea22fe2435604d1b86ee67b8e9a2c52bf627000af44a7c9aeadc8bdbbb5b";
 
@@ -427,6 +441,14 @@ fn verify_bytes(bytes: &[u8], expected_size: usize, expected_sha256: &str) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_files_match_the_pins() {
+        let user = include_bytes!("../daemon/vitacompanion/vitacompanion.suprx");
+        let kernel = include_bytes!("../daemon/vitacompanion/vitacompanion_kernel.skprx");
+        assert_eq!(verify_bytes(user, USER_SIZE, USER_SHA256), Ok(()));
+        assert_eq!(verify_bytes(kernel, KERNEL_SIZE, KERNEL_SHA256), Ok(()));
+    }
 
     #[test]
     fn verify_bytes_checks_size_and_sha256() {

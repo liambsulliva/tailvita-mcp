@@ -137,6 +137,12 @@ game that ends the service does it through the kernel, so that case is still the
 watchdog's. Measured on firmware 3.65 on 2026-12-20. Without this, VitDirStat
 couldn't start the service.
 
+Tailnet MCP's screen and the service don't both fit beside a paused
+enlarged-memory game. With Ghost Trick paused, opening Tailnet MCP ends the
+service, and the watchdog's restart then closes Tailnet MCP. The service was
+tried at 15, 13 and 11 MiB on 2026-12-20 with the same result. The service
+alone runs beside the game, so close the game before opening Tailnet MCP.
+
 The app does not start the service itself. It leaves `start-now`, and the
 watchdog starts the service within a second. The app has to stay open until
 the service answers: on 2026-11-24 the Vita rebooted within 5 s of three opens

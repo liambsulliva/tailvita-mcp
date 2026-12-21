@@ -1,7 +1,18 @@
 # On-device tests for Tailnet MCP 1.0.0
 
-None of these has run. They cover [API.md](API.md) and all run on a real Vita, against the exact VPK that the release will carry. A skipped
-test counts as a failure.
+They cover [API.md](API.md) and all run on a real Vita, against the exact VPK
+that the release will carry. A skipped test counts as a failure.
+
+On 2026-12-20 these passed on firmware 3.65, on builds before the release's:
+
+- Test 1, 20 starts out of 20.
+- Test 2 after a restart, once.
+- Test 3 for an app closed with `quit`. Closing the card by hand is open.
+- Test 33.
+
+Test 4 failed beside Ghost Trick for the reason in
+[README.md](README.md#staying-up-beside-a-game), and passed on the home screen.
+No other test has a recorded pass.
 
 Tests marked **OK** install, delete, restart the Vita or sign it out, and Liam
 approves each of those runs. Copy `ux0:data/tailnet-listener` aside before the
@@ -19,8 +30,8 @@ VitDirStat does. Test 2 uses it.
 3. With sharing on, close Tailnet MCP, with PS and from its LiveArea card. The
    service still answers 10 minutes later. An earlier note suspects that
    closing the card ends it.
-4. The screen opens on the home screen and beside Ghost Trick, and the
-   launcher's log shows the memory left.
+4. The screen opens on the home screen and over a paused app that has no
+   enlarged memory, and the launcher's log shows the memory left.
 5. The service can read `ur0:tai` and the taiHEN config. If it can't, both
    checks say `unknown`.
 6. The service can tell within 10 s that a named app has closed.
@@ -69,6 +80,14 @@ VitDirStat does. Test 2 uses it.
     backup, restart. Test h-encore too if a Vita without Enso is at hand.
 27. The page refuses a wrong `Host` and can't be opened on the tailnet, and its
     answers have no token, key, link or account name.
+
+## VitaCompanion install
+
+44. **OK.** With VitaCompanion's files and config lines removed, the installer
+    puts the slim 1.08 build from the release in place, and after a restart the
+    Vita boots with all its other plugins and `version` answers `1.08`. Have
+    the working files and the config on `ux0:` first, because a failed boot
+    needs L held while starting and VitaShell to undo it.
 
 ## Running and stopping
 

@@ -9,8 +9,9 @@
 # The two-program layout and the SFO pair (sfo_make.py) are what a Vita
 # background-app package needs; see THIRD_PARTY.md for where they come from.
 #
-# build/ then has the two files of a release (API.md): tailnet-mcp.vpk and
-# tailnet-mcp-api<N>.json. The version is the one in ../Cargo.toml.
+# build/ then has the files of a release (API.md): tailnet-mcp.vpk,
+# tailnet-mcp-api<N>.json, and the VitaCompanion files that src/install.rs
+# downloads. The version is the one in ../Cargo.toml.
 #
 # On the Mac:      mac-run --get tailnet/daemon/build/ ./build.sh
 # On the NAS:      nice -n 15 ./build.sh
@@ -33,6 +34,15 @@ CONTENT_TAIL="TAILNETDAEMON000"
 VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$TAILNET/Cargo.toml" | head -1)"
 API="$(sed -n 's/^pub const API_VERSION: u32 = \([0-9]*\);$/\1/p' "$TAILNET/src/api.rs")"
 [ -n "$VERSION" ] && [ -n "$API" ] || { echo "can't read the version or the API version" >&2; exit 1; }
+
+echo "==> VitaCompanion files"
+for FILE in vitacompanion.suprx vitacompanion_kernel.skprx vitacompanion-LICENSE.txt; do
+  cp "$HERE/vitacompanion/$FILE" "$OUT/$FILE"
+done
+for FILE in vitacompanion.suprx vitacompanion_kernel.skprx; do
+  SUM="$( (sha256sum "$OUT/$FILE" 2>/dev/null || shasum -a 256 "$OUT/$FILE") | cut -d' ' -f1)"
+  grep -q "\"$SUM\"" "$TAILNET/src/install.rs" || { echo "$FILE doesn't match src/install.rs" >&2; exit 1; }
+done
 
 # The service's budget, in KiB. Measured on the Vita with a 6 MiB heap and a
 # 16 MiB budget: 3.0 MiB free at start, 2.0 MiB free once every thread was
