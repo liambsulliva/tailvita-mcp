@@ -46,11 +46,11 @@ pre{flex:1;min-width:0;padding:10px 12px;font-size:13px;line-height:1.5;white-sp
 <button id="tab-ios" type="button" aria-pressed="true">iOS</button>
 <button id="tab-android" type="button" aria-pressed="false">Android</button>
 </div>
-<p id="tip-ios" class="muted">Tap Share to AirDrop this page to your Mac, or Copy setup and paste it with Universal Clipboard.</p>
-<p id="tip-android" class="muted" hidden>Tap Share to send this link with Quick Share, or Copy setup to message it to your computer.</p>
+<p id="tip-ios" class="muted">Tap Share link to AirDrop this URL to your Mac, or Copy link to paste it with Universal Clipboard.</p>
+<p id="tip-android" class="muted" hidden>Tap Share link to send this URL with Quick Share, or Copy link to message it to your computer.</p>
+<div class="copy"><pre><code id="page-url"></code></pre><button id="copy-link" type="button" aria-label="Copy this page URL">Copy link</button></div>
 <div class="actions">
-<button id="share" type="button" class="btn primary" hidden>Share to computer</button>
-<button id="copy-all" type="button" class="btn">Copy setup</button>
+<button id="share" type="button" class="btn primary" hidden>Share link</button>
 </div>
 </section>
 
@@ -98,22 +98,19 @@ const copyText = (text, btn, idle) => {
 	setTimeout(() => (btn.textContent = idle), 1500);
 };
 
-const bundle = () =>
-	`Connect PS Vita (${currentHost})\n\n` +
-	`1. Install Tailscale: https://tailscale.com/download\n` +
-	`2. Clone: git clone https://github.com/liambsulliva/tailvita-mcp\n` +
-	`3. MCP settings:\n${currentMcp}\n`;
+const pageUrl = location.origin + '/';
+$('page-url').textContent = pageUrl;
 
 if (navigator.share) {
 	$('share').hidden = false;
 	$('share').onclick = async () => {
 		try {
-			await navigator.share({ title: 'Connect PS Vita', text: bundle(), url: location.href });
+			await navigator.share({ title: 'Connect PS Vita', url: pageUrl });
 		} catch {}
 	};
 }
 
-$('copy-all').onclick = () => copyText(bundle(), $('copy-all'), 'Copy setup');
+$('copy-link').onclick = () => copyText(pageUrl, $('copy-link'), 'Copy link');
 
 const show = (s) => {
 	$('shared').hidden = !s.shared;
@@ -142,6 +139,7 @@ const poll = async () => {
 };
 
 for (const button of document.querySelectorAll('.copy button')) {
+	if (button.id === 'copy-link') continue;
 	button.onclick = () => copyText(button.previousElementSibling.textContent, button, 'Copy');
 }
 
