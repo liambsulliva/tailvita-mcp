@@ -42,16 +42,14 @@ pre{flex:1;min-width:0;padding:10px 12px;font-size:13px;line-height:1.5;white-sp
 <main>
 <header><h1>Connect a computer</h1><p id="status" class="muted" role="status">Vita connected</p></header>
 
-<section class="card" aria-label="Send to your computer">
+<section id="handoff" class="card" aria-label="Send to your computer" hidden>
 <h2>Send this to your computer</h2>
-<div class="tabs" role="group" aria-label="Device type">
+<div class="tabs" role="group" aria-label="Phone platform">
 <button id="tab-ios" type="button" aria-pressed="true"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.6 8.4c0-1.6 1.3-2.4 1.4-2.5-.8-1.1-2-1.3-2.4-1.3-1-.1-2 .6-2.5.6-.5 0-1.3-.6-2.1-.6-1.1 0-2.1.6-2.6 1.6-1.1 2-.3 4.9.8 6.5.5.8 1.2 1.6 2 1.6.8 0 1.1-.5 2.1-.5s1.2.5 2.1.5c.9 0 1.4-.8 2-1.6.6-.9.9-1.8.9-1.8 0 0-1.7-.7-1.7-2.5zM9.9 3.5c.4-.5.7-1.2.7-2-.6 0-1.4.4-1.8 1-.4.5-.8 1.2-.7 2 .7.1 1.4-.4 1.8-1z"/></svg>iOS</button>
 <button id="tab-android" type="button" aria-pressed="false"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5.1 4.2 4 2.4a.4.4 0 1 1 .7-.4l1.1 1.8a5.4 5.4 0 0 1 4.4 0L11.3 2a.4.4 0 1 1 .7.4l-1.1 1.8A4.7 4.7 0 0 1 13 8H3a4.7 4.7 0 0 1 2.1-3.8zM6 6.5a.6.6 0 1 0 0-1.2.6.6 0 0 0 0 1.2zm4 0a.6.6 0 1 0 0-1.2.6.6 0 0 0 0 1.2zM3 9h10v3.5A1.5 1.5 0 0 1 11.5 14h-7A1.5 1.5 0 0 1 3 12.5V9z"/></svg>Android</button>
-<button id="tab-desktop" type="button" aria-pressed="false"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5"/><path d="M5.5 14h5M8 11.5V14"/></svg>Desktop</button>
 </div>
 <p id="tip-ios" class="muted">Tap Share link to AirDrop this URL to your Mac, or Copy link to paste it with Universal Clipboard.</p>
 <p id="tip-android" class="muted" hidden>Tap Share link to send this URL with Quick Share, or Copy link to message it to your computer.</p>
-<p id="tip-desktop" class="muted" hidden>You're already on a computer, so continue with steps 2 to 4 below.</p>
 <div class="copy"><pre><code id="page-url"></code></pre><button id="copy-link" type="button" aria-label="Copy this page URL"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3.5" y="3" width="9" height="11" rx="1.5"/><path d="M6 3V2a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1"/></svg><span>Copy link</span></button></div>
 <div class="actions">
 <button id="share" type="button" class="btn primary" hidden>Share link</button>
@@ -80,24 +78,24 @@ let currentHost = 'vita.tailnet-name.ts.net';
 let currentMcp = '';
 
 const setPlatform = (os) => {
-	for (const k of ['ios', 'android', 'desktop']) {
-		const active = os === k;
-		$(`tab-${k}`).setAttribute('aria-pressed', String(active));
-		$(`tip-${k}`).hidden = !active;
-	}
+	const isIos = os === 'ios';
+	$('tab-ios').setAttribute('aria-pressed', String(isIos));
+	$('tab-android').setAttribute('aria-pressed', String(!isIos));
+	$('tip-ios').hidden = !isIos;
+	$('tip-android').hidden = isIos;
 };
 
-const detectPlatform = () => {
-	const ua = navigator.userAgent || '';
-	if (/Android/i.test(ua)) return 'android';
-	if (/iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return 'ios';
-	return 'desktop';
-};
+const ua = navigator.userAgent || '';
+const isAndroid = /Android/i.test(ua);
+const isIos = /iPhone|iPad|iPod/i.test(ua) || (/Mac/i.test(ua) && navigator.maxTouchPoints > 1);
+const isMobile = isAndroid || isIos || (window.matchMedia && matchMedia('(pointer: coarse)').matches);
 
-$('tab-ios').onclick = () => setPlatform('ios');
-$('tab-android').onclick = () => setPlatform('android');
-$('tab-desktop').onclick = () => setPlatform('desktop');
-setPlatform(detectPlatform());
+if (isMobile) {
+	$('handoff').hidden = false;
+	$('tab-ios').onclick = () => setPlatform('ios');
+	$('tab-android').onclick = () => setPlatform('android');
+	setPlatform(isAndroid ? 'android' : 'ios');
+}
 
 const copyText = (text, btn, idle) => {
 	const label = btn.querySelector('span') || btn;
