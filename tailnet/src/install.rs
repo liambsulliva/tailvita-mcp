@@ -1,8 +1,8 @@
 //! Downloads and installs pinned VitaCompanion 1.08 plugins into `ur0:tai`
 //! and registers them in the active taiHEN config.
 //!
-//! The user plugin is the slim build in `daemon/vitacompanion/`, which every
-//! release carries. On 2026-12-20 the original 1.08, which reserves 1 MiB in
+//! The user plugin is the slim build in `daemon/vitacompanion/`, downloaded
+//! from this repository at a fixed commit. On 2026-12-20 the original 1.08, which reserves 1 MiB in
 //! SceShell, left a Vita with nine other `*main` plugins stuck at boot.
 
 use std::io::{Read, Write};
@@ -24,22 +24,23 @@ use crate::tai;
 
 pub const VERSION: &str = "1.08";
 
-macro_rules! release_file {
+/// The commit is fixed, so the files behind these addresses never change.
+macro_rules! repo_file {
     ($name:literal) => {
         concat!(
-            "https://github.com/liambsulliva/tailvita-mcp/releases/download/v",
-            env!("CARGO_PKG_VERSION"),
-            "/",
+            "https://raw.githubusercontent.com/liambsulliva/tailvita-mcp/",
+            "1e1f10461fc25455266f7ed0e3ddb0bcdc9c2a40",
+            "/tailnet/daemon/vitacompanion/",
             $name
         )
     };
 }
 
-const USER_URL: &str = release_file!("vitacompanion.suprx");
+const USER_URL: &str = repo_file!("vitacompanion.suprx");
 const USER_SIZE: usize = 44_680;
 const USER_SHA256: &str = "00c553ac3f607e8b0cf6667f6a49f8d00ac7b3ce8486e9765daad2debd818403";
 
-const KERNEL_URL: &str = release_file!("vitacompanion_kernel.skprx");
+const KERNEL_URL: &str = repo_file!("vitacompanion_kernel.skprx");
 const KERNEL_SIZE: usize = 8_415;
 const KERNEL_SHA256: &str = "3f83ea22fe2435604d1b86ee67b8e9a2c52bf627000af44a7c9aeadc8bdbbb5b";
 
@@ -443,7 +444,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn release_files_match_the_pins() {
+    fn repo_files_match_the_pins() {
         let user = include_bytes!("../daemon/vitacompanion/vitacompanion.suprx");
         let kernel = include_bytes!("../daemon/vitacompanion/vitacompanion_kernel.skprx");
         assert_eq!(verify_bytes(user, USER_SIZE, USER_SHA256), Ok(()));

@@ -84,7 +84,7 @@ VitDirStat does. Test 2 uses it.
 ## VitaCompanion install
 
 44. **OK.** With VitaCompanion's files and config lines removed, the installer
-    puts the slim 1.08 build from the release in place, and after a restart the
+    puts the slim 1.08 build in place, and after a restart the
     Vita boots with all its other plugins and `version` answers `1.08`. Have
     the working files and the config on `ux0:` first, because a failed boot
     needs L held while starting and VitaShell to undo it.
