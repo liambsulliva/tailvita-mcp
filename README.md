@@ -14,14 +14,15 @@ agent on liams-nas ── dotagents bin/vita ──┬── LAN 10.0.0.151 ─�
 
 - **VitaCompanion** is a taiHEN plugin pair loaded at boot from `ur0:tai/` (`vitacompanion_kernel.skprx` under `*KERNEL`, `vitacompanion.suprx` under `*main`). It serves FTP on port 1337 and a line-based command port on 1338 (`launch`, `quit`, `press`/`release`/`wait` synthetic input, `promote`, `screen`, `nosleep`, `reboot`, `version`).
 - **The tailnet listener** (`tailnet/`) joins the tailnet as host `vita` and forwards tailnet ports 1337 and 1338 to the companion on loopback. It runs as Tailnet MCP, an app with a background service that stays up beside games (`TVIT00013` and `TVIT00014`), or as an app that works only while it is open (`TVIT00011`). Both share their node identity with the tailscale-vita demo (`TVIT00010`), so only one of them runs at a time.
-- **The agent side** lives in [dotagents](https://github.com/liambsulliva/dotagents): `bin/vita` (status, commands, FTP, install, launch, screenshot, logs), `bin/vita-loop`, and the `vita-install`, `vita-launch`, `vita-ss` and `vita-log` skills. `bin/vita` tries the Vita's local network first, through the Mac and then straight from the NAS, and falls back to the tailnet.
+- **The agent side** ships two layers: generalized skills in [`skills/`](skills/vita/SKILL.md) (`vita` and `vita-release`) for driving a Vita through the TypeScript `vitacompanion` MCP server (`vitacompanion-slim/tools/mcp-server.ts`), and my own CLI wrapper in [dotagents](https://github.com/liambsulliva/dotagents) (`bin/vita`, `bin/vita-loop`). `bin/vita` tries the Vita's local network first, through the Mac and then straight from the NAS, and falls back to the tailnet.
 
 ## Current state
 
 | Path | What it is | State |
 | --- | --- | --- |
-| `vitacompanion/` | Companion plugins: FTP server, command port, kernel and user modules. Forked from [devnoname120/vitacompanion](https://github.com/devnoname120/vitacompanion), with history kept under this path. | `main` holds 1.10 plus the slim memory knobs. **The Vita runs 1.08** (commit `a997d7d`); 1.09 and later have never run on it. |
-| `tailnet/` | The tailnet listener, as a background service and as an app. See [tailnet/README.md](tailnet/README.md), and [tailnet/API.md](tailnet/API.md) for the local API other Vita apps use. | Working from the Mac and the NAS. |
+| `vitacompanion/` | Companion plugins: FTP server, command port, kernel and user modules. Forked from [devnoname120/vitacompanion](https://github.com/devnoname120/vitacompanion), with history kept under this path. | `main` holds 1.10 plus the slim memory knobs. **The Vita runs slim 1.08** (commit `a997d7d`, 256 KiB pool, 64 KiB FTP buffer); upstream 1 MiB builds (1.08 and 1.12) starve SceShell at boot alongside nine other `*main` plugins. |
+| `tailnet/` | The tailnet listener, as a background service and as an app. See [tailnet/README.md](tailnet/README.md), and [tailnet/API.md](tailnet/API.md) for the local API other Vita apps use. | Runs without the bubble open (`tailnet_shell2`), includes an in-app VitaCompanion installer (`POST /setup/install`) and mobile-first "Connect a computer" page, and works from the Mac and the NAS. |
+| `skills/` | Generalized agent skills (`vita`, `vita-release`) built on the `vitacompanion` MCP tools. | Ready to copy into any MCP-capable agent setup. |
 | `mockup/` | Clickable mockups of Tailnet MCP's screen and setup page, in Svelte. Run `npm ci && npm run dev` there. | The built screen follows them. |
 | `tailnet/vendor/tailscale-vita/` | tailscale-vita `88a992c`, patched so the listener decides when to sign in and gets the link, which upstream writes to the log. See its `PATCHES.md`. | Vendored. |
 | `tailnet/vendor/ts-control/` | ts-control from tailscale-vita `88a992c`, patched so packet-filter source ranges like `100.64.0.0-100.115.91.255` (Tailscale's default ACL) parse. Without it every tailnet packet is dropped. See its `PATCHES.md`. | Vendored. |
@@ -33,8 +34,8 @@ agent on liams-nas ── dotagents bin/vita ──┬── LAN 10.0.0.151 ─�
 
 ### The device
 
-- Companion **1.08**, built from `a997d7d`. Rebuilding that commit on the Mac gives a kernel module byte-identical to the one on the Vita. Its user module also needs VitaSDK's `taipool` library (`vdpm taipool`), which isn't on the Mac yet.
-- The Vita reaches the tailnet through the listener only. Over the tailnet, ping takes 25–400 ms and FTP downloads run at about 25 KB/s; the LAN gives about 500 KB/s from the NAS, and about 2 MB/s through the Mac (measured on 2026-12-19).
+- Companion **1.08**, built from `a997d7d` with the slim memory sizes (256 KiB `taipool` and 64 KiB FTP buffer, vs upstream's 1 MiB and 512 KiB). Rebuilding that commit on the Mac gives a kernel module byte-identical to the one on the Vita. Its user module also needs VitaSDK's `taipool` library (`vdpm taipool`), which isn't on the Mac yet.
+- The Vita reaches the tailnet through the listener only. Over the tailnet, ping takes 25 to 400 ms and FTP downloads run at about 25 KB/s; the LAN gives about 500 KB/s from the NAS, and about 2 MB/s through the Mac (measured on 2026-12-19).
 - A backup of the running 1.08 pair is in `ux0:data/tmp/companion-1.08/`.
 
 ### Screenshots
@@ -119,7 +120,7 @@ Only a restart of the Vita clears a hung FTP server. Turning Wi-Fi off doesn't, 
 
 ## Rules for deploying companion modules
 
-On 2026-11-18 a 1.10 build with a kernel screenshot command was deployed over 1.08 and bootlooped the Vita (spinning wheel, freeze, power off). It was recovered by booting without plugins and restoring the 1.08 pair through VitaShell's FTP. Until the cause is known:
+On 2026-11-18 a 1.10 build with a kernel screenshot command was deployed over 1.08 and bootlooped the Vita (spinning wheel, freeze, power off). On 2026-12-20 both upstream 1.12 (`1 MiB` `USER_RW` memblock) and upstream 1.08 (`1 MiB` `taipool`) halted boot the same way, because SceShell already loads nine other `*main` plugins on this Vita and only the slim 256 KiB build fits. Always follow these rules when touching `ur0:tai/`:
 
 1. Build on the version the Vita runs. Check `vita cmd version` first, and stop if it differs from the source you built.
 2. Back up the running pair to `ux0:data/tmp/` and check the hashes before writing to `ur0:tai/`.
