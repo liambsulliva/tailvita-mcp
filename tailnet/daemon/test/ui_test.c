@@ -194,6 +194,7 @@ static void test_setup(void)
     CMDS("");
     TITLE("Install VitaCompanion?");
     assert(ui_dialog(&ui, &d) && d.lines[0] && d.lines[1] && d.lines[2]);
+    assert(strstr(d.lines[0], "derived from devnoname120's VitaCompanion"));
     /* Confirming the boundary screen starts the install. */
     ui_press(&ui, BTN_CROSS);
     CMDS("setup-install");

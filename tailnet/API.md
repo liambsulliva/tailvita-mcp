@@ -336,7 +336,7 @@ starts the service only if it does.
 | any | running | The service sets `done`, and the app asks whether to share. |
 | `done` | sharing is on | Nothing. The service clears the file. |
 
-Before sending `POST /setup/install`, the client shows the boundary screen stating that VitaCompanion is made by devnoname120, has no password on its Wi-Fi ports, and installs a kernel plugin loaded at every boot.
+Before sending `POST /setup/install`, the client shows the boundary screen stating that the build is derived from devnoname120's VitaCompanion and that neither devnoname120 nor the client supports it, that it has no password on its Wi-Fi ports, and that it installs a kernel plugin loaded at every boot.
 
 After "Share", send `PUT /companion`, call `POST /setup` to show the QR code for "Connect a computer", and send `DELETE /setup` when it closes. After "Cancel", send `DELETE /setup`.
 
