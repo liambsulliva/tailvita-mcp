@@ -28,6 +28,7 @@ mod http;
 mod hub;
 mod install;
 mod page;
+mod safe_file;
 mod signin;
 mod sys;
 mod tai;

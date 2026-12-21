@@ -5,7 +5,7 @@
 //! from this repository at a fixed commit. On 2026-12-20 the original 1.08, which reserves 1 MiB in
 //! SceShell, left a Vita with nine other `*main` plugins stuck at boot.
 
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::sync::Arc;
@@ -20,7 +20,7 @@ use url::Url;
 use vita_log::{info, warn};
 
 use crate::hub::Hub;
-use crate::tai;
+use crate::{safe_file, tai};
 
 pub const VERSION: &str = "1.08";
 
@@ -202,13 +202,13 @@ pub fn run(hub: &Hub, fetch: Fetcher) {
         hub.fail_install_step(1, e);
         return;
     }
-    if let Err(e) = write_atomic(&ur0, tai::KERNEL, &kernel_bytes) {
+    if let Err(e) = put_plugin(&ur0, tai::KERNEL, &kernel_bytes) {
         warn!(step = "copy", error = %e, "install.failed");
         hub.fail_install_step(1, e);
         return;
     }
     hub.set_install_detail(1, "Writing ur0:tai/vitacompanion.suprx");
-    if let Err(e) = write_atomic(&ur0, tai::USER, &user_bytes) {
+    if let Err(e) = put_plugin(&ur0, tai::USER, &user_bytes) {
         warn!(step = "copy", error = %e, "install.failed");
         hub.fail_install_step(1, e);
         return;
@@ -225,34 +225,17 @@ pub fn run(hub: &Hub, fetch: Fetcher) {
     info!(version = VERSION, "install.ready");
 }
 
-fn write_atomic(dir: &Path, name: &str, data: &[u8]) -> Result<(), String> {
-    let dst = dir.join(name);
-    if let Ok(existing) = vita_fs::read(&dst) {
-        let bak_tmp = dir.join(format!("{name}.bak.tmp"));
-        let bak = dir.join(format!("{name}.bak"));
-        if let Err(e) = vita_fs::write(&bak_tmp, &existing) {
-            let _ = vita_fs::remove_file(&bak_tmp);
-            return Err(format!("couldn't back up {name}: {e}"));
-        }
-        if let Err(e) = vita_fs::rename(&bak_tmp, &bak) {
-            let _ = vita_fs::remove_file(&bak_tmp);
-            return Err(format!("couldn't save backup of {name}: {e}"));
-        }
+/// Puts one plugin in place after a backup of the file it replaces. The same
+/// file already there is left alone.
+fn put_plugin(dir: &Path, name: &str, data: &[u8]) -> Result<(), String> {
+    let path = dir.join(name);
+    match vita_fs::read(&path) {
+        Ok(existing) if existing == data => return Ok(()),
+        Ok(existing) => safe_file::back_up(&path, &existing).map_err(|e| e.to_string())?,
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("couldn't read {name}: {e}")),
     }
-    let tmp = dir.join(format!("{name}.tmp"));
-    if let Err(e) = vita_fs::write(&tmp, data) {
-        let _ = vita_fs::remove_file(&tmp);
-        return Err(format!("couldn't write {name}: {e}"));
-    }
-    if let Err(e) = vita_fs::rename(&tmp, &dst) {
-        let _ = vita_fs::remove_file(&tmp);
-        return Err(format!("couldn't install {name}: {e}"));
-    }
-    let readback = vita_fs::read(&dst).map_err(|e| format!("couldn't verify {name}: {e}"))?;
-    if readback != data {
-        return Err(format!("read-back mismatch for {name}"));
-    }
-    Ok(())
+    safe_file::replace(&path, data).map_err(|e| e.to_string())
 }
 
 /// Download a file over HTTPS, follow up to `MAX_REDIRECTS` HTTPS redirects,
@@ -442,6 +425,7 @@ fn verify_bytes(bytes: &[u8], expected_size: usize, expected_sha256: &str) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hub::Places;
 
     #[test]
     fn repo_files_match_the_pins() {
@@ -466,5 +450,95 @@ mod tests {
         let body = decode_chunked(b"5\r\nhello\r\n6;ext=1\r\n world\r\n0\r\n\r\n", 32).unwrap();
         assert_eq!(body, b"hello world");
         assert!(decode_chunked(b"5\r\nhello\r\n0\r\n\r\n", 4).is_err());
+    }
+
+    const PLAIN: &str = "*KERNEL\nur0:tai/a.skprx\n*main\nur0:tai/b.suprx\n";
+
+    fn vita(name: &str) -> (Hub, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("tailnet-install-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tai = dir.join("ur0");
+        std::fs::create_dir_all(&tai).unwrap();
+        std::fs::write(tai.join("config.txt"), PLAIN).unwrap();
+        std::fs::write(tai.join(tai::KERNEL), "old kernel").unwrap();
+        std::fs::write(tai.join(tai::USER), "old user").unwrap();
+        let places = Places { ur0_tai: tai.clone(), ux0_tai: dir.join("ux0"), dir, companion: "127.0.0.1:9".parse().unwrap() };
+        (Hub::new(places, false, false), tai)
+    }
+
+    fn good(url: &str, _: usize, _: &str) -> Result<Vec<u8>, String> {
+        Ok(url.rsplit('/').next().unwrap().as_bytes().to_vec())
+    }
+
+    fn install(hub: &Hub, fetch: Fetcher) -> bool {
+        hub.begin_install(0);
+        run(hub, fetch);
+        hub.setup_json(0)["install"]["state"] == "ready"
+    }
+
+    fn read(tai: &Path, name: &str) -> String {
+        std::fs::read_to_string(tai.join(name)).unwrap_or_else(|_| "none".into())
+    }
+
+    fn assert_first_backups(tai: &Path) {
+        assert_eq!(read(tai, "config.txt.bak"), PLAIN);
+        assert_eq!(read(tai, "vitacompanion_kernel.skprx.bak"), "old kernel");
+        assert_eq!(read(tai, "vitacompanion.suprx.bak"), "old user");
+        let more = std::fs::read_dir(tai).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains(".bak2"));
+        assert!(!more, "a second run saves nothing of its own");
+    }
+
+    #[test]
+    fn two_installs_in_a_row_keep_the_first_backups() {
+        let (hub, tai) = vita("twice");
+        assert!(install(&hub, good));
+        let config = read(&tai, "config.txt");
+        assert!(install(&hub, good));
+        assert_first_backups(&tai);
+        assert_eq!(read(&tai, "config.txt"), config);
+        assert_eq!(read(&tai, tai::USER), "vitacompanion.suprx");
+    }
+
+    #[test]
+    fn a_retry_after_any_failed_step_keeps_the_first_backups() {
+        let (hub, tai) = vita("download");
+        assert!(!install(&hub, |_, _, _| Err("offline".into())));
+        assert_eq!((read(&tai, "config.txt"), read(&tai, tai::USER)), (PLAIN.into(), "old user".into()));
+        assert!(install(&hub, good));
+        assert_first_backups(&tai);
+
+        // a folder in the way of each file the installer writes stops it at that point
+        for name in [tai::KERNEL, tai::USER, "config.txt"] {
+            for suffix in [".bak.tmp", ".tmp", ".new"] {
+                let blocked = format!("{name}{suffix}");
+                let (hub, tai) = vita(&blocked);
+                std::fs::create_dir(tai.join(&blocked)).unwrap();
+                assert!(!install(&hub, good), "{blocked}");
+                assert_eq!(read(&tai, "config.txt"), PLAIN, "{blocked}");
+                assert!(!install(&hub, good), "{blocked} again");
+                std::fs::remove_dir(tai.join(&blocked)).unwrap();
+                assert!(install(&hub, good), "{blocked} cleared");
+                assert_first_backups(&tai);
+            }
+        }
+    }
+
+    #[test]
+    fn a_config_changed_between_installs_gets_its_own_backup() {
+        let (hub, tai) = vita("changed");
+        assert!(install(&hub, good));
+        // a line added beside VitaCompanion's needs no edit, so no backup
+        let edited = read(&tai, "config.txt") + "ur0:tai/c.suprx\n";
+        std::fs::write(tai.join("config.txt"), &edited).unwrap();
+        assert!(install(&hub, good));
+        assert_eq!(read(&tai, "config.txt"), edited);
+        assert_first_backups(&tai);
+        // VitaCompanion's lines taken out by hand
+        let changed = "*KERNEL\n*main\nur0:tai/c.suprx\n";
+        std::fs::write(tai.join("config.txt"), changed).unwrap();
+        std::fs::write(tai.join(tai::USER), "own build").unwrap();
+        assert!(install(&hub, good));
+        assert_eq!((read(&tai, "config.txt.bak"), read(&tai, "config.txt.bak2")), (PLAIN.into(), changed.into()));
+        assert_eq!((read(&tai, "vitacompanion.suprx.bak"), read(&tai, "vitacompanion.suprx.bak2")), ("old user".into(), "own build".into()));
     }
 }

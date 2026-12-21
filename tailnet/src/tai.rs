@@ -4,6 +4,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::safe_file;
+
 pub const KERNEL: &str = "vitacompanion_kernel.skprx";
 pub const USER: &str = "vitacompanion.suprx";
 const KERNEL_LINE: &str = "ur0:tai/vitacompanion_kernel.skprx";
@@ -51,23 +53,55 @@ pub fn check(ur0: &Path, ux0: &Path) -> Checks {
         Err(e) if e.kind() == io::ErrorKind::NotFound => vita_fs::read(&ur0.join("config.txt")),
         other => other,
     };
-    Checks { files: Check::from(files), config: Check::from(config.map(|c| loads_both(&String::from_utf8_lossy(&c)))) }
+    Checks { files: Check::from(files), config: Check::from(config.map(|c| loads_both(&c))) }
 }
 
-fn loads_both(config: &str) -> bool {
-    let mut section = "";
-    let (mut kernel, mut user) = (false, false);
-    for line in config.trim_start_matches('\u{feff}').lines() {
-        let line = line.split('#').next().unwrap_or("").trim();
+/// A config line's plugin path or heading, without its comment. The lossy text
+/// is only for reading and never goes back to the card.
+fn text(line: &[u8]) -> String {
+    let line = String::from_utf8_lossy(line);
+    line.trim_start_matches('\u{feff}').split('#').next().unwrap_or("").trim().to_string()
+}
+
+/// Where VitaCompanion's kernel or user plugin stands in a config.
+#[derive(Default)]
+struct Found {
+    /// Listed at the path the installer uses.
+    is_ours: bool,
+    /// Lines that load it from anywhere else.
+    elsewhere: Vec<usize>,
+    /// The last line of its section.
+    end: Option<usize>,
+}
+
+/// The kernel plugin under `*KERNEL` and the user plugin under `*main`.
+fn find(lines: &[&[u8]]) -> [Found; 2] {
+    let mut found = [Found::default(), Found::default()];
+    let mut section = None;
+    for (i, line) in lines.iter().enumerate() {
+        let line = text(line);
         if let Some(name) = line.strip_prefix('*') {
-            section = name.trim();
-        } else if section == "KERNEL" {
-            kernel |= names(line, KERNEL);
-        } else if section == "main" {
-            user |= names(line, USER);
+            section = ["KERNEL", "main"].iter().position(|s| *s == name.trim());
+        } else if line.is_empty() {
+            continue;
+        }
+        let Some(s) = section else { continue };
+        found[s].end = Some(i);
+        if names(&line, [KERNEL, USER][s]) {
+            found[s].is_ours = true;
+        } else if line.rsplit(['/', ':']).next().is_some_and(|f| f.eq_ignore_ascii_case([KERNEL, USER][s])) {
+            found[s].elsewhere.push(i);
         }
     }
-    kernel && user
+    found
+}
+
+fn split(config: &[u8]) -> Vec<&[u8]> {
+    config.split_inclusive(|b| *b == b'\n').collect()
+}
+
+fn loads_both(config: &[u8]) -> bool {
+    find(&split(config)).iter().all(|f| f.is_ours)
 }
 
 fn names(line: &str, file: &str) -> bool {
@@ -88,125 +122,64 @@ pub fn active_config(ur0: &Path, ux0: &Path) -> io::Result<(PathBuf, Vec<u8>)> {
     }
 }
 
-/// Add whichever of VitaCompanion's two lines are missing, preserving line
-/// endings, comments, and the order of all other entries.
-pub fn add_lines(config: &str) -> String {
-    let eol = if config.contains("\r\n") { "\r\n" } else { "\n" };
-    let (bom, body) = match config.strip_prefix('\u{feff}') {
-        Some(rest) => ("\u{feff}", rest),
-        None => ("", config),
+/// Adds whichever of VitaCompanion's two lines are missing. A line that loads
+/// it from another path becomes a comment, so it never loads twice. Every other
+/// byte stays as it was, and a config that needs nothing comes back unchanged.
+pub fn add_lines(config: &[u8]) -> Vec<u8> {
+    let eol: &[u8] = if config.windows(2).any(|w| w == b"\r\n") { b"\r\n" } else { b"\n" };
+    let lines = split(config);
+    let found = find(&lines);
+    let mut out = Vec::with_capacity(config.len() + 128);
+    let add = |out: &mut Vec<u8>, line: &str| {
+        if !out.is_empty() && !out.ends_with(b"\n") {
+            out.extend_from_slice(eol);
+        }
+        out.extend_from_slice(line.as_bytes());
+        out.extend_from_slice(eol);
     };
-    let mut lines: Vec<String> = body.split('\n').map(|l| l.trim_end_matches('\r').to_string()).collect();
-    // Drop the trailing empty element produced by a final newline.
-    let had_trailing_nl = body.ends_with('\n');
-    if had_trailing_nl && lines.last().is_some_and(|l| l.is_empty()) {
-        lines.pop();
-    }
-
-    let (mut has_kernel, mut has_user) = (false, false);
-    let mut kernel_end: Option<usize> = None;
-    let mut main_end: Option<usize> = None;
-    let mut section = "";
-
-    for (idx, raw) in lines.iter().enumerate() {
-        let stripped = raw.split('#').next().unwrap_or("").trim();
-        if let Some(name) = stripped.strip_prefix('*') {
-            section = name.trim();
-            if section == "KERNEL" {
-                kernel_end = Some(idx + 1);
-            } else if section == "main" {
-                main_end = Some(idx + 1);
-            }
-        } else if !stripped.is_empty() {
-            if section == "KERNEL" {
-                has_kernel |= names(stripped, KERNEL);
-                kernel_end = Some(idx + 1);
-            } else if section == "main" {
-                has_user |= names(stripped, USER);
-                main_end = Some(idx + 1);
+    let place = |f: &Found| f.elsewhere.first().copied().or(f.end);
+    for (i, line) in lines.iter().enumerate() {
+        if found.iter().any(|f| f.elsewhere.contains(&i)) {
+            out.push(b'#');
+        }
+        out.extend_from_slice(line);
+        for (f, ours) in found.iter().zip([KERNEL_LINE, USER_LINE]) {
+            if !f.is_ours && place(f) == Some(i) {
+                add(&mut out, ours);
             }
         }
     }
-
-    // Insert from the higher index first so earlier indices stay valid.
-    let mut insertions: Vec<(usize, String)> = Vec::new();
-    let mut append_kernel = false;
-    let mut append_main = false;
-
-    if !has_kernel {
-        if let Some(pos) = kernel_end {
-            insertions.push((pos, KERNEL_LINE.to_string()));
-        } else {
-            append_kernel = true;
+    for (f, (heading, ours)) in found.iter().zip([("*KERNEL", KERNEL_LINE), ("*main", USER_LINE)]) {
+        if !f.is_ours && place(f).is_none() {
+            add(&mut out, heading);
+            add(&mut out, ours);
         }
-    }
-    if !has_user {
-        if let Some(pos) = main_end {
-            insertions.push((pos, USER_LINE.to_string()));
-        } else {
-            append_main = true;
-        }
-    }
-
-    insertions.sort_by(|a, b| b.0.cmp(&a.0));
-    for (pos, line) in insertions {
-        lines.insert(pos, line);
-    }
-    if append_kernel {
-        lines.push("*KERNEL".to_string());
-        lines.push(KERNEL_LINE.to_string());
-    }
-    if append_main {
-        lines.push("*main".to_string());
-        lines.push(USER_LINE.to_string());
-    }
-
-    let mut out = String::from(bom);
-    out.push_str(&lines.join(eol));
-    if !lines.is_empty() {
-        out.push_str(eol);
     }
     out
 }
 
-/// Save `config.txt.bak` next to the active taiHEN config and atomically add
-/// any missing VitaCompanion lines. Fails if neither config exists.
+/// Adds VitaCompanion's lines to the active taiHEN config, after a backup of
+/// it. A config that needs no change isn't touched. Fails if neither exists.
 pub fn install_config(ur0: &Path, ux0: &Path) -> io::Result<()> {
-    let (cfg_path, original) = active_config(ur0, ux0).map_err(|e| {
+    // before the config is looked up, or a lost ux0 config would leave ur0's in its place
+    safe_file::recover(&ux0.join("config.txt"))?;
+    safe_file::recover(&ur0.join("config.txt"))?;
+    let (path, original) = active_config(ur0, ux0).map_err(|e| {
         if e.kind() == io::ErrorKind::NotFound {
             io::Error::new(io::ErrorKind::NotFound, "taiHEN config.txt not found")
         } else {
             e
         }
     })?;
-    let parent = cfg_path.parent().unwrap_or(ur0);
-    let bak_tmp = parent.join("config.txt.bak.tmp");
-    let bak_path = parent.join("config.txt.bak");
-    if let Err(e) = vita_fs::write(&bak_tmp, &original) {
-        let _ = vita_fs::remove_file(&bak_tmp);
-        return Err(io::Error::new(e.kind(), format!("couldn't write config backup: {e}")));
+    let updated = add_lines(&original);
+    if updated == original {
+        return Ok(());
     }
-    if let Err(e) = vita_fs::rename(&bak_tmp, &bak_path) {
-        let _ = vita_fs::remove_file(&bak_tmp);
-        return Err(io::Error::new(e.kind(), format!("couldn't save config backup: {e}")));
-    }
-
-    let text = String::from_utf8_lossy(&original);
-    let updated = add_lines(&text);
     if !loads_both(&updated) {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "updated config didn't parse cleanly"));
     }
-
-    let tmp_path = parent.join("config.txt.tmp");
-    if let Err(e) = vita_fs::write(&tmp_path, updated.as_bytes()) {
-        let _ = vita_fs::remove_file(&tmp_path);
-        return Err(io::Error::new(e.kind(), format!("couldn't write config.txt: {e}")));
-    }
-    if let Err(e) = vita_fs::rename(&tmp_path, &cfg_path) {
-        let _ = vita_fs::remove_file(&tmp_path);
-        return Err(io::Error::new(e.kind(), format!("couldn't replace config.txt: {e}")));
-    }
-    Ok(())
+    safe_file::back_up(&path, &original)?;
+    safe_file::replace(&path, &updated)
 }
 
 #[cfg(test)]
@@ -217,13 +190,13 @@ mod tests {
 
     #[test]
     fn both_lines_count_only_under_their_own_heading() {
-        assert!(loads_both(GOOD));
-        assert!(!loads_both(""));
-        assert!(!loads_both("ur0:tai/vitacompanion_kernel.skprx\nur0:tai/vitacompanion.suprx\n"));
-        assert!(!loads_both("*KERNEL\nur0:tai/vitacompanion_kernel.skprx\nur0:tai/vitacompanion.suprx\n"));
-        assert!(!loads_both("*KERNEL\n#ur0:tai/vitacompanion_kernel.skprx\n*main\nur0:tai/vitacompanion.suprx\n"));
-        assert!(!loads_both("*KERNEL\nux0:tai/vitacompanion_kernel.skprx\n*main\nur0:tai/vitacompanion.suprx\n"));
-        assert!(!loads_both("*KERNEL\nur0:tai/vitacompanion_kernel.skprx\n*!main\nur0:tai/vitacompanion.suprx\n"));
+        assert!(loads_both(GOOD.as_bytes()));
+        assert!(!loads_both("".as_bytes()));
+        assert!(!loads_both("ur0:tai/vitacompanion_kernel.skprx\nur0:tai/vitacompanion.suprx\n".as_bytes()));
+        assert!(!loads_both("*KERNEL\nur0:tai/vitacompanion_kernel.skprx\nur0:tai/vitacompanion.suprx\n".as_bytes()));
+        assert!(!loads_both("*KERNEL\n#ur0:tai/vitacompanion_kernel.skprx\n*main\nur0:tai/vitacompanion.suprx\n".as_bytes()));
+        assert!(!loads_both("*KERNEL\nux0:tai/vitacompanion_kernel.skprx\n*main\nur0:tai/vitacompanion.suprx\n".as_bytes()));
+        assert!(!loads_both("*KERNEL\nur0:tai/vitacompanion_kernel.skprx\n*!main\nur0:tai/vitacompanion.suprx\n".as_bytes()));
     }
 
     #[test]
@@ -250,11 +223,11 @@ mod tests {
     #[test]
     fn add_lines_preserves_order_comments_and_eol() {
         let crlf = "# header\r\n*KERNEL\r\nur0:tai/nonpdrm.skprx\r\n*main\r\nur0:tai/henkaku.suprx\r\n*ALL\r\nur0:tai/other.suprx\r\n";
-        let out = add_lines(crlf);
+        let out = add_lines(crlf.as_bytes());
         assert!(loads_both(&out));
         assert_eq!(
             out,
-            "# header\r\n*KERNEL\r\nur0:tai/nonpdrm.skprx\r\nur0:tai/vitacompanion_kernel.skprx\r\n*main\r\nur0:tai/henkaku.suprx\r\nur0:tai/vitacompanion.suprx\r\n*ALL\r\nur0:tai/other.suprx\r\n"
+            "# header\r\n*KERNEL\r\nur0:tai/nonpdrm.skprx\r\nur0:tai/vitacompanion_kernel.skprx\r\n*main\r\nur0:tai/henkaku.suprx\r\nur0:tai/vitacompanion.suprx\r\n*ALL\r\nur0:tai/other.suprx\r\n".as_bytes()
         );
         // Running again is a no-op.
         assert_eq!(add_lines(&out), out);
@@ -263,9 +236,9 @@ mod tests {
     #[test]
     fn add_lines_appends_missing_headings_and_only_missing_entries() {
         let only_kernel = "*KERNEL\nur0:tai/vitacompanion_kernel.skprx\n";
-        let out = add_lines(only_kernel);
+        let out = add_lines(only_kernel.as_bytes());
         assert!(loads_both(&out));
-        assert_eq!(out, "*KERNEL\nur0:tai/vitacompanion_kernel.skprx\n*main\nur0:tai/vitacompanion.suprx\n");
+        assert_eq!(out, "*KERNEL\nur0:tai/vitacompanion_kernel.skprx\n*main\nur0:tai/vitacompanion.suprx\n".as_bytes());
     }
 
     #[test]
@@ -282,14 +255,52 @@ mod tests {
         std::fs::write(ur0.join("config.txt"), orig_ur0).unwrap();
         install_config(&ur0, &ux0).unwrap();
         assert_eq!(std::fs::read_to_string(ur0.join("config.txt.bak")).unwrap(), orig_ur0);
-        assert!(loads_both(&std::fs::read_to_string(ur0.join("config.txt")).unwrap()));
+        assert!(loads_both(&std::fs::read(ur0.join("config.txt")).unwrap()));
 
         // When ux0:tai/config.txt exists, it wins over ur0.
         let orig_ux0 = "*main\nur0:tai/henkaku.suprx\n";
         std::fs::write(ux0.join("config.txt"), orig_ux0).unwrap();
         install_config(&ur0, &ux0).unwrap();
         assert_eq!(std::fs::read_to_string(ux0.join("config.txt.bak")).unwrap(), orig_ux0);
-        assert!(loads_both(&std::fs::read_to_string(ux0.join("config.txt")).unwrap()));
+        assert!(loads_both(&std::fs::read(ux0.join("config.txt")).unwrap()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_copy_listed_elsewhere_is_commented_out() {
+        let before = "*KERNEL\nux0:tai/vitacompanion_kernel.skprx\nur0:tai/a.skprx\n*main\nur0:tai/vitacompanion.suprx\nux0:/tai/VitaCompanion.suprx # old\n";
+        let after = "*KERNEL\n#ux0:tai/vitacompanion_kernel.skprx\nur0:tai/vitacompanion_kernel.skprx\nur0:tai/a.skprx\n*main\nur0:tai/vitacompanion.suprx\n#ux0:/tai/VitaCompanion.suprx # old\n";
+        assert_eq!(String::from_utf8(add_lines(before.as_bytes())).unwrap(), after);
+        assert_eq!(add_lines(after.as_bytes()), after.as_bytes());
+        // another plugin with a longer name isn't VitaCompanion
+        let other = "*KERNEL\nur0:tai/vitacompanion_kernel.skprx\n*main\nur0:tai/vitacompanion.suprx\nur0:tai/my_vitacompanion.suprx\n";
+        assert_eq!(add_lines(other.as_bytes()), other.as_bytes());
+    }
+
+    #[test]
+    fn other_bytes_and_line_endings_stay() {
+        let config = b"# caf\xe9 \xff\r\n*KERNEL\nur0:tai/\xe9.skprx\r\n\n*main\r\nur0:tai/a.suprx";
+        assert_eq!(
+            add_lines(config),
+            b"# caf\xe9 \xff\r\n*KERNEL\nur0:tai/\xe9.skprx\r\nur0:tai/vitacompanion_kernel.skprx\r\n\n*main\r\nur0:tai/a.suprx\r\nur0:tai/vitacompanion.suprx\r\n"
+        );
+        assert_eq!(add_lines(b""), b"*KERNEL\nur0:tai/vitacompanion_kernel.skprx\n*main\nur0:tai/vitacompanion.suprx\n");
+        let bom = "\u{feff}*KERNEL\n".as_bytes();
+        assert_eq!(add_lines(bom), "\u{feff}*KERNEL\nur0:tai/vitacompanion_kernel.skprx\n*main\nur0:tai/vitacompanion.suprx\n".as_bytes());
+    }
+
+    #[test]
+    fn a_lost_ux0_config_is_recovered_before_ur0_is_considered() {
+        let root = std::env::temp_dir().join(format!("tailnet-tai-lost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (ur0, ux0) = (root.join("ur0"), root.join("ux0"));
+        std::fs::create_dir_all(&ur0).unwrap();
+        std::fs::create_dir_all(&ux0).unwrap();
+        std::fs::write(ur0.join("config.txt"), "*main\n").unwrap();
+        std::fs::write(ux0.join("config.txt.new"), GOOD).unwrap();
+        install_config(&ur0, &ux0).unwrap();
+        assert_eq!(std::fs::read_to_string(ux0.join("config.txt")).unwrap(), GOOD);
+        assert_eq!(std::fs::read_to_string(ur0.join("config.txt")).unwrap(), "*main\n");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

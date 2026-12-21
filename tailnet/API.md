@@ -159,7 +159,7 @@ out](#sign-in-and-out).
 
 ## Versions
 
-The app version is `1.0.0`. The API version is a whole number that goes up
+The app version is `1.0.1`. The API version is a whole number that goes up
 when a client has to change. A `404` from `GET /state` means API 1.
 
 Each GitHub release has a tag, `v` and the version, and carries two files:
@@ -169,7 +169,7 @@ Each GitHub release has a tag, `v` and the version, and carries two files:
   Made-up values:
 
 ```json
-{"version":"1.0.0","api":2,"file":"tailvita-mcp.vpk","size":2163708,"sha256":"<64 hex characters>"}
+{"version":"1.0.1","api":2,"file":"tailvita-mcp.vpk","size":2163708,"sha256":"<64 hex characters>"}
 ```
 
 ### Find the newest release a client can use
@@ -214,7 +214,7 @@ Poll it once a second while a screen shows it.
 
 ```json
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "api": 2,
   "tailnet": {
     "state": "up",
@@ -322,8 +322,21 @@ While an install runs or after it finishes or fails, `setup.install` holds:
 
 - `install.state` is `running`, `ready` (steps 1 to 3 done, waiting for a restart), `done` (VitaCompanion is running), or `failed`.
 - Each step's `state` is `waiting`, `running`, `done`, or `failed`. A `failed` step has a short plain reason in `error` and stops the run; calling `POST /setup/install` again retries from step 1.
-- Pinned release: `vitacompanion.suprx` (44,680 bytes) and `vitacompanion_kernel.skprx` (8,415 bytes) from `daemon/vitacompanion/` in this repository at a fixed commit, verified by size and SHA-256 in memory before anything is written, and read back after writing to verify on disk. Existing plugins are backed up to `.bak` before overwriting. The user plugin is a slim build of devnoname120's 1.08 that reserves 256 KiB in SceShell instead of 1 MiB, because the original left a Vita with nine other `*main` plugins stuck at boot. The kernel plugin is the original file.
-- Copy and config writes go to a `.tmp` file and rename into place. The config step edits `ux0:tai/config.txt` when it exists and `ur0:tai/config.txt` otherwise, saves `config.txt.bak` next to it first, adds only missing lines under `*KERNEL` and `*main` without removing or reordering others, and fails if neither config file exists.
+- Pinned release: `vitacompanion.suprx` (44,680 bytes) and `vitacompanion_kernel.skprx` (8,415 bytes) from `daemon/vitacompanion/` in this repository at a fixed commit, verified by size and SHA-256 in memory before anything is written. A plugin file that differs is backed up and replaced, and one that is the same already isn't touched. The user plugin is a slim build of devnoname120's 1.08 that reserves 256 KiB in SceShell instead of 1 MiB, because the original left a Vita with nine other `*main` plugins stuck at boot. The kernel plugin is the original file.
+- The config step edits `ux0:tai/config.txt` when it exists and `ur0:tai/config.txt` otherwise, and fails if neither exists. It adds only the missing lines under `*KERNEL` and `*main`. A line there that loads VitaCompanion from any other path, such as `ux0:tai/`, gets a `#` in front, so it never loads twice. Every other byte stays as it was, and a config that needs no change isn't written.
+- Each new file is written to `.tmp`, read back, and renamed to `.new` before the old one is removed. The Vita can't replace a file in one step, so a power loss at that moment can leave no `config.txt`. The complete new one is then `config.txt.new`, and the next install puts it in place.
+
+### Backups and undo
+
+The installer saves each file just before it replaces it: `config.txt` next to the original, and the two plugins in `ur0:tai`. The first backup is `config.txt.bak`, and later ones are `config.txt.bak2`, `config.txt.bak3` and so on. It never replaces a backup, and it saves nothing when it changes nothing, so running it again adds none.
+
+To undo an install:
+
+1. Hold L while the Vita starts, so no plugins load, and open VitaShell.
+2. In `ux0:tai` if it has a `config.txt`, and otherwise in `ur0:tai`, copy the `config.txt.bak` with the highest number over `config.txt`. That is the config from just before the last change.
+3. Restart the Vita.
+
+1.0.0 replaced `config.txt.bak` on every run. After two runs of 1.0.0 it can hold VitaCompanion's lines too, so delete the two `vitacompanion` lines from `config.txt` instead of step 2.
 
 The progress is one word in `ux0:data/tailnet-listener/setup`. Only the
 service writes it. A client may check at launch whether the file exists, and

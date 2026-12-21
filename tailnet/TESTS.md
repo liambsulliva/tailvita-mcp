@@ -1,16 +1,16 @@
-# On-device tests for Tailvita MCP 1.0.0
+# On-device tests for Tailvita MCP 1.0.1
 
 They cover [API.md](API.md) and all run on a real Vita, against the exact VPK
 that the release will carry. A skipped test counts as a failure.
 
-On 2026-12-20 these passed on firmware 3.65, all but test 44 on builds before
-the release's:
+On 2026-12-20 these passed on firmware 3.65, with 1.0.0 or a build before it, so
+1.0.1 still has to repeat them:
 
 - Test 1, 20 starts out of 20.
 - Test 2 after a restart, once.
 - Test 3 for an app closed with `quit`. Closing the card by hand is open.
 - Test 33.
-- Test 44, with the release's VPK.
+- Test 44, with the published 1.0.0.
 
 Test 4 failed beside Ghost Trick for the reason in
 [README.md](README.md#staying-up-beside-a-game), and passed on the home screen.
@@ -78,8 +78,9 @@ VitDirStat does. Test 2 uses it.
     sharing, and the MCP settings on the page work as pasted.
 25. **OK.** With the two lines taken out of the config, the app says
     VitaCompanion isn't running and reopens the setup.
-26. **OK.** The undo steps work as written: hold L while starting, restore the
-    backup, restart. Test h-encore too if a Vita without Enso is at hand.
+26. The undo steps in [API.md](API.md#backups-and-undo) work as written: hold L
+    while starting, restore the backup with the highest number, restart. The
+    same steps with 1.0.0's single backup were OK. Test h-encore too if a Vita without Enso is at hand.
 27. The page refuses a wrong `Host` and can't be opened on the tailnet, and its
     answers have no token, key, link or account name.
 
@@ -90,6 +91,13 @@ VitDirStat does. Test 2 uses it.
     Vita boots with all its other plugins and `version` answers `1.08`. Have
     the working files and the config on `ux0:` first, because a failed boot
     needs L held while starting and VitaShell to undo it.
+45. Run the installer twice in a row with VitaCompanion not running. The second
+    run changes no file in `ur0:tai` and adds no backup.
+46. With a line of its own added to the config and VitaCompanion's two lines
+    taken out, the installer saves the config as `config.txt.bak2` and leaves
+    `config.txt.bak` as it was.
+47. With VitaCompanion listed under `ux0:tai/`, the installer puts a `#` in
+    front of those lines and adds its own, and the Vita boots with one copy.
 
 ## Running and stopping
 
