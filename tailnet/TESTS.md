@@ -121,7 +121,7 @@ VitDirStat does. Test 2 uses it.
     new one.
 41. On firmware other than 3.60, 3.65, 3.67 and 3.68 the app says so and loads
     nothing. This needs a second Vita, or a build that pretends.
-42. `tailnet-mcp-api2.json` matches the VPK's size, SHA-256 and `release.json`.
+42. `tailvita-mcp-api2.json` matches the VPK's size, SHA-256 and `release.json`.
 43. **OK.** An API 2 client picks the right release from a test repo whose
     releases are, in order of publishing, `v1.9.0` (API 2), `v2.0.0` (API 3),
     `v1.10.0` (API 2), `v1.11.0` (API 2, pre-release) and `v1.12.0` (API 2,

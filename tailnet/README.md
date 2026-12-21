@@ -96,7 +96,7 @@ The same listener as a background service, which keeps running with no app
 open and beside any game, and an app with a small screen that controls it: sign
 in, share VitaCompanion, connect a computer, sign out and stop.
 
-`daemon/build.sh` builds `daemon/build/tailnet-mcp.vpk` and the JSON file that
+`daemon/build.sh` builds `daemon/build/tailvita-mcp.vpk` and the JSON file that
 goes beside it in a release ([API.md](API.md#versions)):
 
 ```sh
@@ -212,7 +212,7 @@ interface changes, bump the `2` in `tailnet_capture.yml` and in
 
 ### Install and stop
 
-`vita install tailnet/daemon/build/tailnet-mcp.vpk` works on the LAN (6 s)
+`vita install tailnet/daemon/build/tailvita-mcp.vpk` works on the LAN (6 s)
 and over the tailnet (about 7 minutes at a hotspot's 5 KB/s). The Vita
 refuses to replace the package while its service runs, and over the tailnet
 that service is the link itself, so `vita` sends `quit TVIT00014; wait

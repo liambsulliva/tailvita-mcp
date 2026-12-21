@@ -9,8 +9,8 @@
 # The two-program layout and the SFO pair (sfo_make.py) are what a Vita
 # background-app package needs; see THIRD_PARTY.md for where they come from.
 #
-# build/ then has the two files of a release (API.md): tailnet-mcp.vpk and
-# tailnet-mcp-api<N>.json. The version is the one in ../Cargo.toml.
+# build/ then has the two files of a release (API.md): tailvita-mcp.vpk and
+# tailvita-mcp-api<N>.json. The version is the one in ../Cargo.toml.
 #
 # On the Mac:      mac-run --get tailnet/daemon/build/ ./build.sh
 # On the NAS:      nice -n 15 ./build.sh
@@ -77,7 +77,7 @@ python3 "$HERE/sfo_make.py" --out "$OUT" \
   --tail "$CONTENT_TAIL"
 
 echo "==> vpk"
-rm -f "$OUT"/*.vpk "$OUT"/tailnet-mcp-api*.json
+rm -f "$OUT"/*.vpk "$OUT"/tailvita-mcp-api*.json
 printf '{"version":"%s","api":%s}\n' "$VERSION" "$API" > "$OUT/release.json"
 vita-pack-vpk \
   -s "$OUT/param.sfo" \
@@ -91,8 +91,8 @@ vita-pack-vpk \
   -a "$HERE/assets/bg0.png=sce_sys/livearea/contents/bg0.png" \
   -a "$HERE/assets/startup.png=sce_sys/livearea/contents/startup.png" \
   -a "$HERE/assets/template.xml=sce_sys/livearea/contents/template.xml" \
-  "$OUT/tailnet-mcp.vpk"
-SIZE="$(wc -c < "$OUT/tailnet-mcp.vpk" | tr -d ' ')"
-SHA="$( (sha256sum "$OUT/tailnet-mcp.vpk" 2>/dev/null || shasum -a 256 "$OUT/tailnet-mcp.vpk") | cut -d' ' -f1)"
-printf '{"version":"%s","api":%s,"file":"tailnet-mcp.vpk","size":%s,"sha256":"%s"}\n' \
-  "$VERSION" "$API" "$SIZE" "$SHA" | tee "$OUT/tailnet-mcp-api$API.json"
+  "$OUT/tailvita-mcp.vpk"
+SIZE="$(wc -c < "$OUT/tailvita-mcp.vpk" | tr -d ' ')"
+SHA="$( (sha256sum "$OUT/tailvita-mcp.vpk" 2>/dev/null || shasum -a 256 "$OUT/tailvita-mcp.vpk") | cut -d' ' -f1)"
+printf '{"version":"%s","api":%s,"file":"tailvita-mcp.vpk","size":%s,"sha256":"%s"}\n' \
+  "$VERSION" "$API" "$SIZE" "$SHA" | tee "$OUT/tailvita-mcp-api$API.json"

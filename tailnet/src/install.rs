@@ -319,7 +319,7 @@ fn fetch_once(url: &Url, max_body: usize) -> Result<FetchOutcome, String> {
     }
     let host_header = if port == 443 { host.to_string() } else { format!("{host}:{port}") };
     let req = format!(
-        "GET {target} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: tailnet-mcp/{}\r\nAccept: */*\r\nConnection: close\r\n\r\n",
+        "GET {target} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: tailvita-mcp/{}\r\nAccept: */*\r\nConnection: close\r\n\r\n",
         env!("CARGO_PKG_VERSION")
     );
     tls.write_all(req.as_bytes()).map_err(|e| format!("request write failed: {e}"))?;

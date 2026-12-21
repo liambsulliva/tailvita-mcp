@@ -164,12 +164,12 @@ when a client has to change. A `404` from `GET /state` means API 1.
 
 Each GitHub release has a tag, `v` and the version, and carries two files:
 
-- `tailnet-mcp.vpk`
-- `tailnet-mcp-api2.json`, with the release's own API version in its name.
+- `tailvita-mcp.vpk`
+- `tailvita-mcp-api2.json`, with the release's own API version in its name.
   Made-up values:
 
 ```json
-{"version":"1.0.0","api":2,"file":"tailnet-mcp.vpk","size":2163708,"sha256":"<64 hex characters>"}
+{"version":"1.0.0","api":2,"file":"tailvita-mcp.vpk","size":2163708,"sha256":"<64 hex characters>"}
 ```
 
 ### Find the newest release a client can use
@@ -183,12 +183,12 @@ shows it without a download for each release.
    with a `User-Agent`, which GitHub requires. Read further pages until one is
    an empty list.
 2. Skip entries where `draft` or `prerelease` is `true`, and entries whose
-   `assets` lack `tailnet-mcp-api2.json` or `tailnet-mcp.vpk`.
+   `assets` lack `tailvita-mcp-api2.json` or `tailvita-mcp.vpk`.
 3. Take the entry with the highest version in `tag_name`, compared as numbers,
    so `v1.10.0` is above `v1.9.0`. Don't go by list order or date, because a
    fix for API 2 can come out after the first API 3 release.
 4. Keep that `tag_name`, and get both files from it:
-   `https://github.com/liambsulliva/tailvita-mcp/releases/download/<tag_name>/tailnet-mcp-api2.json`,
+   `https://github.com/liambsulliva/tailvita-mcp/releases/download/<tag_name>/tailvita-mcp-api2.json`,
    then the same address with the JSON's `file`. A release that lands in between
    changes nothing.
 5. Before installing, check that `version` is the tag without its `v`, that
