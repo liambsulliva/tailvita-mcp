@@ -348,7 +348,7 @@ int ui_dialog(const Ui *ui, Dialog *out)
         break;
     case OVERLAY_BOUNDARY:
         d.title = "Install VitaCompanion?";
-        d.lines[0] = "This build is derived from devnoname120's VitaCompanion, and neither devnoname120 nor Tailnet MCP supports it.";
+        d.lines[0] = "This build is derived from devnoname120's VitaCompanion, and neither devnoname120 nor Tailvita-MCP supports it.";
         d.lines[1] = "Its ports have no password, so anyone on your Wi-Fi can read, change and delete your files and open apps.";
         d.lines[2] = "It adds a kernel plugin that loads at every boot, so a faulty copy can stop the Vita from starting.";
         d.verb = "Install";
@@ -390,7 +390,7 @@ int ui_dialog(const Ui *ui, Dialog *out)
         d.verb = "Sign out";
         break;
     case OVERLAY_STOP:
-        d.title = "Stop Tailnet MCP?";
+        d.title = "Stop Tailvita-MCP?";
         d.note = s->has_ftp ? "FTP from VitDirStat stops too." : "VitaCompanion is shared again when you start it.";
         d.verb = "Stop";
         break;

@@ -44,7 +44,7 @@
 		class="flex w-full flex-col gap-2 text-small text-muted"
 		style="max-width: {Math.max(320, 960 * scale)}px"
 	>
-		<p class="text-meta text-fg">Tailnet MCP mockup, 960×544 scaled to fit.</p>
+		<p class="text-meta text-fg">Tailvita-MCP mockup, 960×544 scaled to fit.</p>
 		<p>
 			<span class="text-fg">Arrows</span> D-pad, <span class="text-fg">Z</span> ×,
 			<span class="text-fg">X</span> ○, <span class="text-fg">P</span> PS, or tap.

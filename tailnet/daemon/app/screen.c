@@ -384,12 +384,12 @@ static void draw_strip(const Ui *ui)
     Dialog d;
     int count = ui_rows(ui, rows);
     int index = ui_index(ui, rows, count);
-    int title_w = text_width("Tailnet MCP", BODY, 1);
+    int title_w = text_width("Tailvita-MCP", BODY, 1);
     int room = SCREEN_W - 2 * PAD_X - title_w - PAD_X;
     int w;
 
     fill(0, g_top, SCREEN_W, STRIP_H, BG, 255);
-    text_at(PAD_X, 24, "Tailnet MCP", BODY, 1, FG, title_w);
+    text_at(PAD_X, 24, "Tailvita-MCP", BODY, 1, FG, title_w);
     ui_status(ui, status, sizeof status);
     w = text_width(status, META, 0);
     if (w > room)

@@ -47,7 +47,7 @@
 		{#if isInstalled}
 			<ol>
 				<Step number={1} title="Share VitaCompanion" mark={mark(vita.isShared)}>
-					<p>Turn it on in Tailnet MCP, and open the app once after each restart.</p>
+					<p>Turn it on in Tailvita-MCP, and open the app once after each restart.</p>
 				</Step>
 				<Step number={2} title="Put the computer on your tailnet">
 					<p><a class="underline" href="https://tailscale.com/download">Install Tailscale</a></p>

@@ -1,4 +1,4 @@
-//! Tailnet MCP's service for the PS Vita.
+//! Tailvita-MCP's service for the PS Vita.
 //!
 //! Runs the tailscale-vita runtime with the node identity the demo
 //! (TVIT00010) uses too, then forwards tailnet TCP connections to services on

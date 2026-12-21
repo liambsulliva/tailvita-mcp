@@ -9,9 +9,9 @@ services:
 | 1337 | `127.0.0.1:1337` (FTP) | `ftp` | 2, plus 2 passive data connections |
 | 1338 | `127.0.0.1:1338` (command port) | `tcp` | 4 |
 
-It comes as two packages. **Tailnet MCP** (TVIT00013 and TVIT00014) is the one
+It comes as two packages. **Tailvita-MCP** (TVIT00013 and TVIT00014) is the one
 to install: a background service with a small screen, described
-[below](#tailnet-mcp-daemon). The app TVIT00011 has no screen and runs only
+[below](#tailvita-mcp-daemon). The app TVIT00011 has no screen and runs only
 while it is open. The demo and both packages share one node identity, so only
 one of them can run at a time.
 
@@ -27,7 +27,7 @@ per-incarnation accept session, and `netstack::TcpListener`), following
 ```
 
 Host unit tests: `~/.dotagents/bin/mac-run 'export PATH="$HOME/.cargo/bin:$PATH" && cargo test --release'`,
-once more with `--features daemon`, and `daemon/test/run.sh` for Tailnet MCP's
+once more with `--features daemon`, and `daemon/test/run.sh` for Tailvita-MCP's
 screen.
 
 Two build details:
@@ -90,7 +90,7 @@ turns off upstream tailscale-vita's LocalAPI, which answered `logout`,
   6 × 32 KiB in all.
 - The newlib heap size is left at the default, the same as the demo (app build).
 
-## Tailnet MCP (`daemon/`)
+## Tailvita-MCP (`daemon/`)
 
 The same listener as a background service, which keeps running with no app
 open and beside any game, and an app with a small screen that controls it: sign
@@ -108,11 +108,11 @@ goes beside it in a release ([API.md](API.md#versions)):
 | --- | --- |
 | `eboot.bin` (TVIT00013) | `app/`. `ui.c` decides what the screen shows and what the buttons do, `screen.c` draws it, `start.c` starts the service, and `api.c` talks to it. |
 | `eboot2.bin` (TVIT00014) | The listener built with `--features daemon`: a 2 MiB newlib heap inside a 15 MiB SELF budget. |
-| `tailnet_shell.suprx` | `shell_module.c`, loaded into SceShell at run time by Tailnet MCP or VitDirStat. |
-| `tailnet_capture.skprx` | `capture_kernel.c`, a kernel helper that Tailnet MCP loads at run time where `no-capture` is absent. It reads the frame on screen for the screenshot port. |
+| `tailnet_shell.suprx` | `shell_module.c`, loaded into SceShell at run time by Tailvita-MCP or VitDirStat. |
+| `tailnet_capture.skprx` | `capture_kernel.c`, a kernel helper that Tailvita-MCP loads at run time where `no-capture` is absent. It reads the frame on screen for the screenshot port. |
 
 Nothing is written under `ur0:tai` and nothing loads at boot. After a
-restart of the Vita, open Tailnet MCP or VitDirStat once. The service runs
+restart of the Vita, open Tailvita-MCP or VitDirStat once. The service runs
 while something uses it and ends 60 s after the last use
 ([API.md](API.md#who-keeps-the-service-running)).
 
@@ -130,18 +130,18 @@ tailnet is back about 25 s after a game launch, with nobody touching the
 Vita.
 
 The third is for SceShell itself, which ends the service by name in two cases:
-when Tailnet MCP closes, and within a second of a start while Tailnet MCP isn't
+when Tailvita-MCP closes, and within a second of a start while Tailvita-MCP isn't
 open. The module makes SceShell skip that call for TVIT00014 while `keepalive`
 exists, and logs `shell: kept the service when SceShell wanted to end it`. A
 game that ends the service does it through the kernel, so that case is still the
 watchdog's. Measured on firmware 3.65 on 2026-12-20. Without this, VitDirStat
 couldn't start the service.
 
-Tailnet MCP's screen and the service don't both fit beside a paused
-enlarged-memory game. With Ghost Trick paused, opening Tailnet MCP ends the
-service, and the watchdog's restart then closes Tailnet MCP. The service was
+Tailvita-MCP's screen and the service don't both fit beside a paused
+enlarged-memory game. With Ghost Trick paused, opening Tailvita-MCP ends the
+service, and the watchdog's restart then closes Tailvita-MCP. The service was
 tried at 15, 13 and 11 MiB on 2026-12-20 with the same result. The service
-alone runs beside the game, so close the game before opening Tailnet MCP.
+alone runs beside the game, so close the game before opening Tailvita-MCP.
 
 The app does not start the service itself. It leaves `start-now`, and the
 watchdog starts the service within a second. The app has to stay open until
@@ -165,7 +165,7 @@ through a queue and showed nothing for the three opens above.
 The app (TVIT00011) and the service share one node key and one log, so only
 one may run: each binds `127.0.0.1:41338` and the second one exits with
 `listener.already_running`. Close TVIT00011 before starting the service.
-Tailnet MCP's and the SceShell module's steps go to
+Tailvita-MCP's and the SceShell module's steps go to
 `ux0:data/tailnet-listener/launcher.log`.
 
 ### Screenshots (port 1339)
@@ -191,10 +191,10 @@ framebuffer is on screen and copies it out of the owning process into a
 Two things learned the hard way:
 
 - A process can only call the helper if it started after the helper was
-  loaded. Tailnet MCP loads it and must not call it; it writes
+  loaded. Tailvita-MCP loads it and must not call it; it writes
   `capture2-ready`, and the service offers the port only when that file
   exists.
-- The helper must be loaded exactly once per boot. Tailnet MCP writes
+- The helper must be loaded exactly once per boot. Tailvita-MCP writes
   `capture2-tried` before it loads the helper and never loads it while that
   file exists, and the SceShell module removes it on its first load of a boot.
   The first scheme compared boot times, which drift by
@@ -221,12 +221,12 @@ watchdog starts the new service. Reinstall after every rebuild; the system
 binds the service's SELF at install time.
 
 The SceShell module and the kernel helper are only replaced by a reboot
-followed by opening Tailnet MCP, which says so when an older module is still
+followed by opening Tailvita-MCP, which says so when an older module is still
 loaded. `vita launch TVIT00013` opens it too, but
 only from the home screen (with a game in front the launch is ignored).
 
 Files that switch things off, in `ux0:data/tailnet-listener/`:
-`no-shell-module` (Tailnet MCP leaves SceShell alone and loads no kernel
+`no-shell-module` (Tailvita-MCP leaves SceShell alone and loads no kernel
 helper), `no-capture` (the kernel helper is not loaded, from the next boot on)
 and `stop` (the service exits). Files the parts leave for each other there:
 `keepalive`, `start-now`, `shell-ready`, `capture2-ready`, `capture2-tried` and
@@ -234,7 +234,7 @@ and `stop` (the service exits). Files the parts leave for each other there:
 
 If something goes wrong: the bubble's parts live only in memory, so a
 restart of the Vita removes the SceShell module and the kernel helper, and
-nothing starts again until Tailnet MCP or VitDirStat starts it.
+nothing starts again until Tailvita-MCP or VitDirStat starts it.
 
 ### Measured on the Vita
 

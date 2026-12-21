@@ -3,7 +3,7 @@
 The tailnet listener answers HTTP on `127.0.0.1:41112`, on the Vita only. An
 app on the Vita uses it to learn whether the tailnet is up and the Vita's
 address on it, and to put one of its own TCP ports on the tailnet, for
-example VitDirStat's FTP server on 2121. Both builds serve it: Tailnet MCP
+example VitDirStat's FTP server on 2121. Both builds serve it: Tailvita-MCP
 (TVIT00013, service TVIT00014) and the foreground app (TVIT00011). This is API
 version 2, and VitDirStat 1.0.0, which knows version 1, keeps working with it.
 The code is in [`src/api.rs`](src/api.rs) and [`src/forwards.rs`](src/forwards.rs).
@@ -201,7 +201,7 @@ nothing.
 
 A client never replaces a newer API with an older one. If the installed
 `release.json` has a higher `api` than the client knows, the client needs the
-update, not Tailnet MCP.
+update, not Tailvita-MCP.
 
 The VPK holds `release.json` with the same `version` and `api`, so a client
 reads the installed version from `ux0:app/TVIT00013/release.json` without
@@ -264,7 +264,7 @@ Rules:
 - The link is never in the log, in a file or on the setup page.
 - Without `ux0:/data/tailscale-vita/config.toml` the service uses built-in
   settings and writes no file there. The keys still go in
-  `ux0:/data/tailscale-vita`, so the demo and Tailnet MCP stay one device.
+  `ux0:/data/tailscale-vita`, so the demo and Tailvita-MCP stay one device.
 - An older config may hold an auth key. The service uses it as before, but
   `POST /logout` leaves a `signed-out` marker, and while that exists the
   service ignores the key. Without the marker the key would sign the Vita in
@@ -366,26 +366,26 @@ frees a forward whose app was closed from the home screen. A forward without
 `DELETE /forward`. An app that is
 only suspended still counts as running.
 
-`/app` answers with the new `users`. Tailnet MCP sends `POST /app` while its
+`/app` answers with the new `users`. Tailvita-MCP sends `POST /app` while its
 screen is open.
 
 `POST /stop` ends the service at once, whoever uses it, and answers with the
 `users` it cut off. The sharing choice stays saved. Only these may send it:
 
-- Tailnet MCP's Stop row, after its question.
+- Tailvita-MCP's Stop row, after its question.
 - VitDirStat before USB mode, an update or a removal. After USB mode or an
   update it starts the service again if `companion.shared` was `true`.
 
 Ending an FTP session is `DELETE /forward` and never `POST /stop`.
 
-## Start the service without opening Tailnet MCP
+## Start the service without opening Tailvita-MCP
 
 All files are in `ux0:data/tailnet-listener/`. These names and their order are
-part of the API version. Tailnet MCP follows the same steps.
+part of the API version. Tailvita-MCP follows the same steps.
 
 1. Call `GET /state`. If it answers, the service runs already.
 2. Read the size of `open-attempts`. At 3 bytes or more, delete it, stop here
-   and show "Tailnet MCP didn't start". Otherwise append one byte. This is the
+   and show "Tailvita-MCP didn't start". Otherwise append one byte. This is the
    guard against a start that restarts the Vita.
 3. Delete `stop`, `start-now` and `shell-ready`.
 4. Copy `ux0:app/TVIT00013/tailnet_shell.suprx` to
@@ -401,7 +401,7 @@ part of the API version. Tailnet MCP follows the same steps.
 7. Wait up to 30 s for a new token file and a `200` from `GET /state`.
 8. Send `POST /app`, `POST /setup` or `POST /forward` within 60 s.
 
-Once the service runs it needs no open app, and Tailnet MCP doesn't have to be
+Once the service runs it needs no open app, and Tailvita-MCP doesn't have to be
 open at all. The module keeps SceShell from ending the service while
 `keepalive` exists. Without the module, SceShell ends it within seconds.
 
@@ -412,7 +412,7 @@ The service deletes `open-attempts` after a minute, and also when it ends on
 purpose, so short visits don't count as failures.
 
 The module also deletes `capture2-tried` and `capture2-ready` on its first
-load of a boot. Tailnet MCP creates the first before it loads the kernel helper
+load of a boot. Tailvita-MCP creates the first before it loads the kernel helper
 for screenshots, so the helper loads at most once per boot whichever app loaded
 the module. VitDirStat never touches either file or the helper.
 

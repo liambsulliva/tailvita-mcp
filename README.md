@@ -13,7 +13,7 @@ agent on liams-nas ── dotagents bin/vita ──┬── LAN 10.0.0.151 ─�
 ```
 
 - **VitaCompanion** is a taiHEN plugin pair loaded at boot from `ur0:tai/` (`vitacompanion_kernel.skprx` under `*KERNEL`, `vitacompanion.suprx` under `*main`). It serves FTP on port 1337 and a line-based command port on 1338 (`launch`, `quit`, `press`/`release`/`wait` synthetic input, `promote`, `screen`, `nosleep`, `reboot`, `version`).
-- **The tailnet listener** (`tailnet/`) joins the tailnet as host `vita` and forwards tailnet ports 1337 and 1338 to the companion on loopback. It runs as Tailnet MCP, an app with a background service that stays up beside games (`TVIT00013` and `TVIT00014`), or as an app that works only while it is open (`TVIT00011`). Both share their node identity with the tailscale-vita demo (`TVIT00010`), so only one of them runs at a time.
+- **The tailnet listener** (`tailnet/`) joins the tailnet as host `vita` and forwards tailnet ports 1337 and 1338 to the companion on loopback. It runs as Tailvita-MCP, an app with a background service that stays up beside games (`TVIT00013` and `TVIT00014`), or as an app that works only while it is open (`TVIT00011`). Both share their node identity with the tailscale-vita demo (`TVIT00010`), so only one of them runs at a time.
 - **The agent side** ships two layers: generalized skills in [`skills/`](skills/vita/SKILL.md) (`vita` and `vita-release`) for driving a Vita through the TypeScript `vitacompanion` MCP server (`vitacompanion-slim/tools/mcp-server.ts`), and my own CLI wrapper in [dotagents](https://github.com/liambsulliva/dotagents) (`bin/vita`, `bin/vita-loop`). `bin/vita` tries the Vita's local network first, through the Mac and then straight from the NAS, and falls back to the tailnet.
 
 ## Current state
@@ -23,7 +23,7 @@ agent on liams-nas ── dotagents bin/vita ──┬── LAN 10.0.0.151 ─�
 | `vitacompanion/` | Companion plugins: FTP server, command port, kernel and user modules. Forked from [devnoname120/vitacompanion](https://github.com/devnoname120/vitacompanion), with history kept under this path. | `main` holds 1.10 plus the slim memory knobs. **The Vita runs slim 1.08** (commit `a997d7d`, 256 KiB pool, 64 KiB FTP buffer); upstream 1 MiB builds (1.08 and 1.12) starve SceShell at boot alongside nine other `*main` plugins. |
 | `tailnet/` | The tailnet listener, as a background service and as an app. See [tailnet/README.md](tailnet/README.md), and [tailnet/API.md](tailnet/API.md) for the local API other Vita apps use. | Runs without the bubble open (`tailnet_shell2`), includes an in-app VitaCompanion installer (`POST /setup/install`) and mobile-first "Connect a computer" page, and works from the Mac and the NAS. |
 | `skills/` | Generalized agent skills (`vita`, `vita-release`) built on the `vitacompanion` MCP tools. | Ready to copy into any MCP-capable agent setup. |
-| `mockup/` | Clickable mockups of Tailnet MCP's screen and setup page, in Svelte. Run `npm ci && npm run dev` there. | The built screen follows them. |
+| `mockup/` | Clickable mockups of Tailvita-MCP's screen and setup page, in Svelte. Run `npm ci && npm run dev` there. | The built screen follows them. |
 | `tailnet/vendor/tailscale-vita/` | tailscale-vita `88a992c`, patched so the listener decides when to sign in and gets the link, which upstream writes to the log. See its `PATCHES.md`. | Vendored. |
 | `tailnet/vendor/ts-control/` | ts-control from tailscale-vita `88a992c`, patched so packet-filter source ranges like `100.64.0.0-100.115.91.255` (Tailscale's default ACL) parse. Without it every tailnet packet is dropped. See its `PATCHES.md`. | Vendored. |
 | `tailnet/vendor/wg-engine/` | wg-engine from tailscale-vita `88a992c`, with the per-packet log lines lowered to `debug`. See its `PATCHES.md`. | Vendored. |
@@ -40,11 +40,11 @@ agent on liams-nas ── dotagents bin/vita ──┬── LAN 10.0.0.151 ─�
 
 ### Screenshots
 
-`bin/vita screenshot` first asks Tailnet MCP for a JPEG from its capture port, 1339. If that port is closed, it uses the Vita's own screenshot: it fires hold-PS-press-Start through the companion's synthetic input, waits for the new image under `ux0:/picture/SCREENSHOT/<app>/`, pulls it and deletes it on the Vita. An app that blocks system screenshots gives no image that way.
+`bin/vita screenshot` first asks Tailvita-MCP for a JPEG from its capture port, 1339. If that port is closed, it uses the Vita's own screenshot: it fires hold-PS-press-Start through the companion's synthetic input, waits for the new image under `ux0:/picture/SCREENSHOT/<app>/`, pulls it and deletes it on the Vita. An app that blocks system screenshots gives no image that way.
 
 ### Live capture
 
-`stream.mts` streams video of the Vita's screen, and is purpose-built for [GPT-6.3 Astra's video analysis tool](https://developers.openai.com/api/docs/guides/tools-video-understanding), `video_read`. It reads the capture port over and over. It writes the JPEGs to stdout as MJPEG and one JSON line for each frame to stderr. It needs Node 24 and dotagents' `bin/vita.mts`, and Tailnet MCP must be running on the Vita.
+`stream.mts` streams video of the Vita's screen, and is purpose-built for [GPT-6.3 Astra's video analysis tool](https://developers.openai.com/api/docs/guides/tools-video-understanding), `video_read`. It reads the capture port over and over. It writes the JPEGs to stdout as MJPEG and one JSON line for each frame to stderr. It needs Node 24 and dotagents' `bin/vita.mts`, and Tailvita-MCP must be running on the Vita.
 
 ```sh
 node stream.mts 20 > clip.mjpeg 2> frames.jsonl   # 20 frames
@@ -91,7 +91,7 @@ The clip is 10 frames a second only because it repeats each picture until the ne
 
 ### Recording with sound
 
-`recorder/` records an app at full speed, with its sound, into the Vita's memory card. The app has to ship and load `recorder_app.suprx`, so it works in your own debug builds and not in commercial games. It doesn't need Tailnet MCP.
+`recorder/` records an app at full speed, with its sound, into the Vita's memory card. The app has to ship and load `recorder_app.suprx`, so it works in your own debug builds and not in commercial games. It doesn't need Tailvita-MCP.
 
 ```sh
 node recorder/record.mts start --name run-1
@@ -104,7 +104,7 @@ node recorder/record.mts convert ~/recordings/run-1   # writes run-1.mp4 and a l
 
 ### Following files while a game writes them
 
-`follow.mts` copies the new bytes of one or more growing files to local files. It needs the same setup as `stream.mts`, but not Tailnet MCP.
+`follow.mts` copies the new bytes of one or more growing files to local files. It needs the same setup as `stream.mts`, but not Tailvita-MCP.
 
 ```sh
 node follow.mts ux0:/data/ghosttrick/captures/burst/window.bin=window.bin ux0:/data/ghosttrick/run.log=run.log

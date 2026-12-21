@@ -1,4 +1,4 @@
-/* tailnet_shell.suprx: the part of Tailnet MCP that lives in SceShell.
+/* tailnet_shell.suprx: the part of Tailvita-MCP that lives in SceShell.
  *
  * 1. Launch hook. SceShell refuses to launch another app while a game that
  *    asked for extra memory (+29, +77 or +109 MiB) is running. The hook makes
@@ -30,7 +30,7 @@
  *    START_NOW and stays open, and the watchdog starts the service within a
  *    second.
  *
- * Tailnet MCP or VitDirStat loads this module into SceShell at run time
+ * Tailvita-MCP or VitDirStat loads this module into SceShell at run time
  * (API.md), so nothing is listed in ur0:tai/config.txt and it is gone after a
  * reboot. A second copy in the same shell refuses to start, and so does this
  * version beside an older one. Every step goes to LOG_PATH.
@@ -309,7 +309,7 @@ int module_start(SceSize argc, const void *args)
     g_destroy_hook = taiHookFunctionImport(&g_destroy_ref, "SceShell", TAI_ANY_LIBRARY, DESTROY_BY_NAME_NID,
                                            destroy_by_name_patched);
     if (g_destroy_hook < 0) {
-        sceClibSnprintf(line, sizeof line, "shell: the service needs Tailnet MCP open (hook %08X)",
+        sceClibSnprintf(line, sizeof line, "shell: the service needs Tailvita-MCP open (hook %08X)",
                         (unsigned)g_destroy_hook);
         say(line);
     }

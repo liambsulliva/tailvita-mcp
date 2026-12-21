@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build Tailnet MCP: one bubble, two programs.
+# Build Tailvita-MCP: one bubble, two programs.
 #
 #   eboot.bin   the app (app/): a small screen that starts and controls the
 #               service.
@@ -26,8 +26,8 @@ export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 OUT="$HERE/build"
 mkdir -p "$OUT"
 
-LAUNCHER_ID="TVIT00013"; LAUNCHER_TITLE="Tailnet MCP"
-SERVICE_ID="TVIT00014";  SERVICE_TITLE="Tailnet MCP service"
+LAUNCHER_ID="TVIT00013"; LAUNCHER_TITLE="Tailvita-MCP"
+SERVICE_ID="TVIT00014";  SERVICE_TITLE="Tailvita-MCP service"
 CONTENT_TAIL="TAILNETDAEMON000"
 
 VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$TAILNET/Cargo.toml" | head -1)"

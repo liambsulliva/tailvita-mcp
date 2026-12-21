@@ -202,7 +202,7 @@ class App {
 				this.overlay = {
 					kind: 'ask',
 					action: 'stop',
-					title: 'Stop Tailnet MCP?',
+					title: 'Stop Tailvita-MCP?',
 					note,
 					verb: 'Stop'
 				};
