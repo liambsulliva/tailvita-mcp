@@ -11,7 +11,7 @@
  * and both are gone after a reboot.
  *
  * The steps and the files are the ones in API.md, "Start the service without
- * opening Tailvita-MCP". Each goes to ux0:data/tailnet-listener/launcher.log.
+ * opening Tailvita MCP". Each goes to ux0:data/tailnet-listener/launcher.log.
  */
 #include "start.h"
 

@@ -1,4 +1,4 @@
-/* Starts Tailvita-MCP's service from another app, as VitDirStat does, for tests
+/* Starts Tailvita MCP's service from another app, as VitDirStat does, for tests
  * 1 and 2 in TESTS.md. It has no screen. Each launch does one start, waits for
  * the API, counts itself as a user for HOLD_S seconds and closes. The steps go
  * to ux0:data/tailnet-listener/launcher.log as `starter:`.

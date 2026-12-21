@@ -1,5 +1,5 @@
 //! The listener's local HTTP API on `127.0.0.1:41112`, for apps on the Vita:
-//! Tailvita-MCP's own screen and VitDirStat. It reports the tailnet's state,
+//! Tailvita MCP's own screen and VitDirStat. It reports the tailnet's state,
 //! drives the sign-in, the VitaCompanion switch and its setup, and adds and
 //! removes tailnet forwards.
 //!

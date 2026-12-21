@@ -1,4 +1,4 @@
-# On-device tests for Tailvita-MCP 1.0.0
+# On-device tests for Tailvita MCP 1.0.0
 
 They cover [API.md](API.md) and all run on a real Vita, against the exact VPK
 that the release will carry. A skipped test counts as a failure.
@@ -25,11 +25,11 @@ first run. Never read or copy `ux0:/data/tailscale-vita`, which holds the keys.
 `daemon/test/starter/` is a small app, TVIT00016, that starts the service the way
 VitDirStat does. Test 2 uses it.
 
-1. **OK.** The service starts while the Tailvita-MCP screen stays open, 20
+1. **OK.** The service starts while the Tailvita MCP screen stays open, 20
    times, and the Vita never restarts.
 2. **OK.** The service starts from another app by the steps in API.md, with
-   Tailvita-MCP never opened in that boot. Repeat after a Vita restart.
-3. With sharing on, close Tailvita-MCP, with PS and from its LiveArea card. The
+   Tailvita MCP never opened in that boot. Repeat after a Vita restart.
+3. With sharing on, close Tailvita MCP, with PS and from its LiveArea card. The
    service still answers 10 minutes later. An earlier note suspects that
    closing the card ends it.
 4. The screen opens on the home screen and over a paused app that has no
@@ -96,12 +96,12 @@ VitDirStat does. Test 2 uses it.
 28. With nothing using it, the service ends 60 s after the app closes and the
     watchdog leaves it off.
 29. With sharing on, ending a VitDirStat FTP session leaves the service up.
-30. With a VitDirStat FTP session open, closing Tailvita-MCP leaves it up.
+30. With a VitDirStat FTP session open, closing Tailvita MCP leaves it up.
 31. Close VitDirStat from the home screen during FTP. Its forward is gone
     within 10 s.
 32. Stop ends the service, and it stays off until an app starts it.
 33. With sharing on, start Ghost Trick. The service is back within 30 s.
-34. Open and close Tailvita-MCP 10 times within a minute each. The start guard
+34. Open and close Tailvita MCP 10 times within a minute each. The start guard
     doesn't trip.
 
 ## Endurance

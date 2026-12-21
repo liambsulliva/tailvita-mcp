@@ -382,7 +382,7 @@ static void test_states(void)
     poll();
     ROWS("VitaCompanion over Tailnet=On, Connect a computer, Sign out, Stop");
     ui_press(&ui, BTN_CROSS);
-    TITLE("Stop Tailvita-MCP?");
+    TITLE("Stop Tailvita MCP?");
 }
 
 int main(void)

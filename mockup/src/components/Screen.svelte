@@ -11,12 +11,12 @@
 		<div class="flex flex-1 items-center justify-center bg-card">
 			<button class="flex flex-col items-center gap-3 text-meta" onclick={() => app.launch()}>
 				<img src="./icon0.png" alt="" class="size-[128px] rounded-full" />
-				Tailvita-MCP
+				Tailvita MCP
 			</button>
 		</div>
 	{:else}
 		<div class="flex h-[48px] shrink-0 items-center justify-between border-b border-line px-6">
-			<h1 class="text-body font-bold">Tailvita-MCP</h1>
+			<h1 class="text-body font-bold">Tailvita MCP</h1>
 			<p class="text-meta text-muted" role="status">{app.status}</p>
 		</div>
 		<ul class="flex-1">

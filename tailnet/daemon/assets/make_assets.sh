@@ -1,5 +1,5 @@
 #!/bin/bash
-# Draws the Tailvita-MCP bubble art with ImageMagick. The Vita wants 8-bit
+# Draws the Tailvita MCP bubble art with ImageMagick. The Vita wants 8-bit
 # palette PNGs at exactly these sizes: icon0 128x128, bg0 840x500, startup
 # 280x158. Run from this folder; the PNGs are committed.
 set -euo pipefail
@@ -19,7 +19,7 @@ convert -size 128x128 "xc:$BG" "${GLYPH[@]}" -colors 64 PNG8:icon0.png
 # The start button's frame (startup.png) sits over the middle of this image,
 # so the middle is left empty and the name goes underneath.
 convert -size 840x500 "xc:$BG" \
-  -font "$FONT" -fill "$TEXT" -pointsize 30 -gravity south -annotate +0+60 "Tailvita-MCP" \
+  -font "$FONT" -fill "$TEXT" -pointsize 30 -gravity south -annotate +0+60 "Tailvita MCP" \
   -colors 64 PNG8:bg0.png
 
 convert -size 280x158 "xc:$BG" \

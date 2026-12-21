@@ -17,7 +17,7 @@ Run only the part the user asked for. Start with `vita_status` to confirm the Vi
 3. Report the title ID, file count, and promote reply.
 
 - Over LAN, uploads run at 500 KB/s or faster. Over a tailnet (especially a phone hotspot at 5 to 25 KB/s), a multi-megabyte VPK can take several minutes. On a slow link, prefer `vita_ftp_upload` to `ux0:/vpk/` and ask the user to install it in VitaShell, since one transfer survives a slow link better than many small staged files.
-- Reinstalling Tailvita-MCP (`TVIT00013`) stops its background service; reopen the bubble afterward.
+- Reinstalling Tailvita MCP (`TVIT00013`) stops its background service; reopen the bubble afterward.
 - Replacing plugins under `ur0:/tai/` (`*.suprx`, `*.skprx`, `config.txt`) is not a VPK install. Ask the user for confirmation first, back up the existing files, and let the user handle the reboot.
 
 ## Launch or close an app
@@ -27,7 +27,7 @@ Run only the part the user asked for. Start with `vita_status` to confirm the Vi
 - Ask the user before sending `quit all` or `reboot`.
 - The Vita runs one foreground app at a time. `launch` is ignored while a game is in front and works from LiveArea.
 - `launch` returns `Launched.` once the shell accepts the request. Confirm the app started by checking its log or taking a screenshot.
-- When using Tailvita-MCP (`TVIT00013`), its background service (`TVIT00014`) stays up with no app open and recovers beside enlarged-memory games after about 25 seconds. After a reboot, open the bubble once to start it.
+- When using Tailvita MCP (`TVIT00013`), its background service (`TVIT00014`) stays up with no app open and recovers beside enlarged-memory games after about 25 seconds. After a reboot, open the bubble once to start it.
 
 ## Pull logs and browse files
 
@@ -37,7 +37,7 @@ Run only the part the user asked for. Start with `vita_status` to confirm the Vi
 
 ## Screenshots
 
-- If Tailvita-MCP's capture port (`1339`) is open, pull a JPEG from it so nothing is written to the memory card and enlarged-memory games do not lose the background service.
+- If Tailvita MCP's capture port (`1339`) is open, pull a JPEG from it so nothing is written to the memory card and enlarged-memory games do not lose the background service.
 - Otherwise, use synthetic input (`press ps; wait 100ms; press start; wait 100ms; release start; release ps`), pull the new image from `ux0:/picture/SCREENSHOT/`, and open it with `vita_show_image`. Note that the system screenshot shortcut ends the background service while an enlarged-memory game is loaded, and some apps block system screenshots.
 
 ## Edit-build-test loop

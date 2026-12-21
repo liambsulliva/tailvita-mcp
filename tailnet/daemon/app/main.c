@@ -1,4 +1,4 @@
-/* Tailvita-MCP (eboot.bin, the visible bubble): a small screen for the
+/* Tailvita MCP (eboot.bin, the visible bubble): a small screen for the
  * background service. The main thread draws and reads the buttons, and one
  * more thread starts the service, asks for its state and sends it what the
  * buttons chose. ui.c decides what is shown.
