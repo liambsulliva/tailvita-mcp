@@ -3,6 +3,11 @@
 They cover [API.md](API.md) and all run on a real Vita, against the exact VPK
 that the release will carry. A skipped test counts as a failure.
 
+On 2026-12-21 these passed on firmware 3.65 with the 1.0.1 release VPK:
+
+- Tests 7, 8 and 10 (sign-in).
+- Tests 44, 45, 46 and 47 (VitaCompanion install and backups).
+
 On 2026-12-20 these passed on firmware 3.65, with 1.0.0 or a build before it, so
 1.0.1 still has to repeat them:
 
@@ -10,7 +15,6 @@ On 2026-12-20 these passed on firmware 3.65, with 1.0.0 or a build before it, so
 - Test 2 after a restart, once.
 - Test 3 for an app closed with `quit`. Closing the card by hand is open.
 - Test 33.
-- Test 44, with the published 1.0.0.
 
 Test 4 failed beside Ghost Trick for the reason in
 [README.md](README.md#staying-up-beside-a-game), and passed on the home screen.
