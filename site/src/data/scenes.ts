@@ -72,7 +72,7 @@ export const scenes: Scene[] = [
   {
     id: "setup",
     title: "Set it up on the Vita",
-    text: "Scan a QR code to sign in, then turn on sharing. The app can install VitaCompanion for you and opens the computer steps on your phone.",
+    text: "Scan a QR code to sign in, then turn on sharing. The app can install VitaCompanion for you and opens the computer steps on your phone. Anyone on your Wi-Fi can control the Vita while VitaCompanion is installed.",
     chat: [],
   },
 ];
