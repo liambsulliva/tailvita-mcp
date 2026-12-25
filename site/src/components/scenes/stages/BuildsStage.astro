@@ -1,0 +1,33 @@
+---
+import ghostTrick from "../../../assets/icon-ghost-trick.png";
+import tailvita from "../../../assets/icon-tailvita.png";
+import vitdirstat from "../../../assets/icon-vitdirstat.png";
+import Vita from "../../device/Vita.astro";
+import PackageIcon from "../../icons/PackageIcon.astro";
+
+const apps = [
+  { name: "Tailvita MCP", icon: tailvita },
+  { name: "Ghost Trick", icon: ghostTrick },
+  { name: "VitDirStat", icon: vitdirstat, isNew: true },
+];
+---
+
+<span class="absolute top-0 left-0 z-2 w-[12%] opacity-0" data-el="package">
+  <PackageIcon />
+</span>
+<Vita screens={["vitdirstat"]}>
+  <span class="absolute inset-0 flex items-center justify-center gap-[9%] bg-[linear-gradient(160deg,#2c5a86,#143150_60%,#0d2038)]">
+    {apps.map(({ name, icon, isNew = false }) => (
+      <span
+        class:list={[
+          "w-[17%] origin-bottom text-center text-[clamp(7px,.75vw,12px)]/[1.3] whitespace-nowrap",
+          { invisible: isNew },
+        ]}
+        data-el={isNew ? "app" : undefined}
+      >
+        <img class="mb-[8%] w-full rounded-full" src={icon.src} alt="" />
+        <span class="-mx-[50%]">{name}</span>
+      </span>
+    ))}
+  </span>
+</Vita>

@@ -1,0 +1,17 @@
+---
+import { links } from "../data/links";
+---
+
+<footer class="relative z-1 pt-55 md:pt-60">
+  <div
+    data-foot
+    class="bg-panel flex flex-col flex-wrap items-center gap-x-8 gap-y-2 px-[max(var(--pad),calc((100vw-1440px)/2+var(--pad)))] pt-7 pb-[calc(28px+env(safe-area-inset-bottom))] text-center md:flex-row md:justify-between md:pt-9 md:pb-[calc(36px+env(safe-area-inset-bottom))] md:text-left"
+  >
+    <nav class="flex flex-wrap justify-center gap-x-6 gap-y-1 [&_a]:underline">
+      <a href={links.repo}>GitHub</a>
+      <a href={links.releases}>Releases</a>
+      <a href={links.license}>MIT license</a>
+    </nav>
+    <p>Not affiliated with Sony, Capcom, Tailscale or OpenAI.</p>
+  </div>
+</footer>

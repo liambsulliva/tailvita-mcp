@@ -1,0 +1,18 @@
+---
+import phone from "../../../assets/phone.webp";
+import Vita from "../../device/Vita.astro";
+---
+
+<span class="block pb-[12%]">
+  <Vita
+    screens={["app-out", "app-qr", "app-share", "app-on", "app-connect"]}
+    first="app-out"
+  />
+  <img
+    class="absolute right-[3%] bottom-0 w-[23%] rounded-[clamp(14px,1.7vw,26px)] border-[length:clamp(4px,.5vw,8px)] border-[#3a3d42] bg-white opacity-0"
+    data-el="phone"
+    src={phone.src}
+    alt="The Connect a computer page on a phone"
+    loading="lazy"
+  />
+</span>

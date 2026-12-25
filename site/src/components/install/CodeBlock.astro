@@ -1,0 +1,23 @@
+---
+import CheckIcon from "../icons/CheckIcon.astro";
+import CopyIcon from "../icons/CopyIcon.astro";
+
+interface Props {
+  code: string;
+  label: string;
+}
+
+const { code, label } = Astro.props;
+---
+
+<div class="group bg-panel relative mt-3 rounded-[14px] pr-14" data-code>
+  <pre class="overflow-x-auto py-4 pl-4 font-mono text-sm/[1.6]">{code}</pre>
+  <button
+    class="press-0.95 bg-panel absolute top-2 right-2 grid size-10 place-items-center rounded-[10px] hover:bg-[#303030]"
+    data-copy
+    aria-label={label}
+  >
+    <CopyIcon class="size-5 group-data-copied:hidden" />
+    <CheckIcon class="hidden size-5 group-data-copied:block" />
+  </button>
+</div>

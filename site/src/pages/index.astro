@@ -1,0 +1,56 @@
+---
+import Footer from "../components/Footer.astro";
+import Hero from "../components/hero/Hero.astro";
+import Install from "../components/install/Install.astro";
+import Scenes from "../components/scenes/Scenes.astro";
+import Layout from "../layouts/Layout.astro";
+---
+
+<Layout
+  title="Tailvita MCP"
+  description="Your AI agent installs builds, presses buttons and reads the screen on your PS Vita, from any network."
+>
+  <div
+    class="pointer-events-none absolute inset-0 overflow-hidden"
+    aria-hidden="true"
+  >
+    <canvas
+      class="absolute top-0 left-0 w-full will-change-transform"
+      data-rain
+    ></canvas>
+  </div>
+  <main class="relative z-1">
+    <Hero />
+    <Scenes />
+    <Install />
+  </main>
+  <Footer />
+</Layout>
+
+<script>
+  import { startCopyButtons } from "../lib/copyCode";
+  import { startHero } from "../lib/hero";
+  import { query } from "../lib/motion";
+  import { startScenes } from "../lib/player";
+  import { startRain } from "../lib/rain";
+
+  startCopyButtons();
+
+  const foot = query(document, "[data-foot]");
+  new IntersectionObserver(
+    ([entry]) =>
+      document.documentElement.classList.toggle(
+        "at-foot",
+        entry.isIntersecting,
+      ),
+    { rootMargin: "0px 0px 200% 0px" },
+  ).observe(foot);
+
+  // the letters are measured before they fall, so wait for the font
+  await document.fonts
+    .load('900 20px "Zen Kaku Gothic New"', "Tailvita")
+    .catch(() => []);
+  startRain();
+  startHero();
+  startScenes();
+</script>

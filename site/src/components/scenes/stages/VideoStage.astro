@@ -1,0 +1,44 @@
+---
+import type { ImageMetadata } from "astro";
+import { pictures } from "../../../data/pictures";
+import Vita from "../../device/Vita.astro";
+
+const film = Object.values(
+  import.meta.glob<ImageMetadata>("../../../assets/film/*.jpg", {
+    eager: true,
+    import: "default",
+  }),
+);
+const frames = [...film.slice(0, 5), pictures.white, ...film.slice(5)];
+---
+
+<span class="block pb-[17%]">
+  <Vita screens={["play", "white", "white-fixed"]} first="play" />
+  <span
+    class="absolute inset-x-0 bottom-0 grid grid-cols-9 gap-0.5 rounded-[7px] bg-black p-[5px] md:gap-1 md:rounded-[10px] md:p-2"
+    data-el="film"
+  >
+    {frames.map((frame) => (
+      <img
+        class:list={[
+          "aspect-[960/544] w-full origin-bottom rounded-[3px] object-cover opacity-0",
+          { "relative z-2": frame === pictures.white },
+        ]}
+        data-el={frame === pictures.white ? "found" : undefined}
+        src={frame.src}
+        alt=""
+        loading="lazy"
+      />
+    ))}
+    <i
+      class="bg-teal absolute inset-y-0 left-2 w-[3px] rounded-[2px] opacity-0"
+      data-el="head"
+    ></i>
+    <b
+      class="bg-teal text-teal-ink absolute bottom-0 left-0 z-3 rounded-lg px-2.5 py-[7px] text-[clamp(15px,1.5vw,22px)]/none font-black opacity-0"
+      data-el="time"
+    >
+      17:54
+    </b>
+  </span>
+</span>

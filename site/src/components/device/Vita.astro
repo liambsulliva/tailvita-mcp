@@ -1,0 +1,187 @@
+---
+import play from "../../assets/play.mp4";
+import { pictures, type ScreenName } from "../../data/pictures";
+
+interface Props {
+  screens: ScreenName[];
+  first?: ScreenName;
+  isEager?: boolean;
+}
+
+const { screens, first, isEager = false } = Astro.props;
+---
+
+<span class="device">
+  <svg viewBox="0 0 1820 835" aria-hidden="true">
+    <path
+      d="M150 150Q250-14 460-14L560-14L560 40L150 200ZM1670 150Q1570-14 1360-14L1260-14L1260 40L1670 200Z"
+      fill="#74797f"
+    ></path>
+    <rect
+      x="5"
+      y="5"
+      width="1810"
+      height="825"
+      rx="418"
+      ry="412"
+      fill="#1d1f22"
+      stroke="#a3a8ae"
+      stroke-width="10"
+    ></rect>
+    <rect
+      x="24"
+      y="24"
+      width="1772"
+      height="787"
+      rx="400"
+      ry="393"
+      fill="#17181b"
+    ></rect>
+    <path
+      d="M165 200h50a8 8 0 0 1 8 8v54h54a8 8 0 0 1 8 8v50a8 8 0 0 1-8 8h-54v54a8 8 0 0 1-8 8h-50a8 8 0 0 1-8-8v-54h-54a8 8 0 0 1-8-8v-50a8 8 0 0 1 8-8h54v-54a8 8 0 0 1 8-8z"
+      fill="#34373c"
+    ></path>
+    <g fill="#0c0d0e">
+      <circle cx="236" cy="512" r="76"></circle>
+      <circle cx="1584" cy="512" r="76"></circle>
+    </g>
+    <g fill="#3a3d42">
+      <circle cx="236" cy="512" r="56"></circle>
+      <circle cx="1584" cy="512" r="56"></circle>
+    </g>
+    <g fill="#26282c">
+      <circle cx="236" cy="512" r="38"></circle>
+      <circle cx="1584" cy="512" r="38"></circle>
+    </g>
+    <g fill="#34373c">
+      <rect x="206" y="650" width="76" height="34" rx="17"></rect>
+      <rect x="1520" y="654" width="58" height="26" rx="13"></rect>
+      <rect x="1604" y="642" width="58" height="26" rx="13"></rect>
+    </g>
+    <g
+      fill="#34373c"
+      stroke-width="7"
+      stroke-linejoin="round"
+      stroke-linecap="round"
+    >
+      <g data-b="triangle">
+        <circle cx="1630" cy="212" r="42"></circle>
+        <path class="mark" d="M1630 192l20 34h-40z" stroke="#4fc79f"></path>
+      </g>
+      <g data-b="circle">
+        <circle cx="1713" cy="295" r="42"></circle>
+        <circle
+          class="mark"
+          cx="1713"
+          cy="295"
+          r="19"
+          stroke="#e8636b"
+        ></circle>
+      </g>
+      <g data-b="cross">
+        <circle cx="1630" cy="378" r="42"></circle>
+        <path
+          class="mark"
+          d="M1615 363l30 30m0-30l-30 30"
+          stroke="#7da2ea"
+        ></path>
+      </g>
+      <g data-b="square">
+        <circle cx="1547" cy="295" r="42"></circle>
+        <rect
+          class="mark"
+          x="1530"
+          y="278"
+          width="34"
+          height="34"
+          stroke="#dd8fbd"
+        ></rect>
+      </g>
+    </g>
+  </svg>
+  <span class="screen" data-screen>
+    {screens.map((name) =>
+      name === "play" ? (
+        <video
+          class:list={["pic", { on: name === first }]}
+          data-pic={name}
+          src={play}
+          muted
+          loop
+          playsinline
+          preload="metadata"
+        />
+      ) : (
+        <img
+          class:list={["pic", { on: name === first }]}
+          data-pic={name}
+          src={pictures[name].src}
+          alt=""
+          loading={isEager ? "eager" : "lazy"}
+        />
+      ),
+    )}
+    <slot />
+  </span>
+</span>
+
+<style>
+  .device {
+    display: block;
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1820 / 835;
+
+    & > svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+  }
+
+  .mark {
+    fill: none;
+  }
+
+  .down circle:not(.mark) {
+    fill: #fff;
+  }
+
+  .down .mark {
+    stroke: #0f0f0f;
+  }
+
+  .screen {
+    display: block;
+    position: absolute;
+    left: 19.6%;
+    top: 11.7%;
+    width: 60.8%;
+    height: 75.1%;
+    overflow: hidden;
+    background: #000;
+
+    &::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: #fff;
+      opacity: var(--flash, 0);
+    }
+  }
+
+  .pic {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0;
+
+    &.on {
+      opacity: 1;
+    }
+  }
+</style>

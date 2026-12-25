@@ -1,0 +1,84 @@
+@import "tailwindcss";
+
+@theme {
+  --color-page: #0f0f0f;
+  --color-panel: #1b1b1b;
+  --color-muted: #c4c4c4;
+  --color-teal: #5fd3c3;
+  --color-teal-light: #7ce0d2;
+  --color-teal-ink: #06201c;
+  --color-skill: #b472c7;
+  --color-bubble-you: #252525;
+  --color-bubble-agent: #191919;
+  --font-sans: "Zen Kaku Gothic New", system-ui, sans-serif;
+  --font-mono: ui-monospace, Menlo, Consolas, monospace;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --pad: clamp(24px, 6vw, 96px);
+    --em: min(26vw, 17svh);
+    --vita: calc(100vw - 2 * var(--pad));
+  }
+
+  html {
+    @apply bg-page font-medium text-white antialiased;
+    font-size: 16px;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    @apply relative overflow-x-clip bg-page text-lg/normal;
+  }
+
+  a {
+    text-underline-offset: 0.2em;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 3px;
+  }
+
+  @media (width >= 48rem) {
+    :root {
+      --em: min(10.2vw, 20svh, 190px);
+      --vita: calc(var(--em) * 4.3);
+    }
+  }
+}
+
+/* html's color shows past the end of the page, so it matches the footer there */
+html.at-foot {
+  background: var(--color-panel);
+}
+
+@utility wrap {
+  max-width: 1440px;
+  margin-inline: auto;
+  padding-inline: max(var(--pad), env(safe-area-inset-left))
+    max(var(--pad), env(safe-area-inset-right));
+}
+
+@utility press-* {
+  transition:
+    transform 460ms cubic-bezier(0.34, 2.1, 0.5, 1),
+    background-color 150ms;
+
+  &:active {
+    transform: scale(--value([number]));
+    transition-duration: 90ms;
+    transition-timing-function: ease-out;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &:active {
+      transform: none;
+    }
+  }
+}

@@ -1,0 +1,160 @@
+---
+import { links } from "../../data/links";
+import Vita from "../device/Vita.astro";
+import ButtonLink from "../ui/ButtonLink.astro";
+---
+
+<section class="wrap flex min-h-svh flex-col justify-center gap-[clamp(28px,5.5svh,52px)] py-[clamp(24px,5svh,64px)]">
+  <div class="title" data-title>
+    <h1 aria-label="Tailvita MCP">
+      <span class="name" aria-hidden="true">
+        {[..."Tailvita"].map((c) => (
+          <span class="ch">
+            <b>{c}</b>
+          </span>
+        ))}
+      </span>
+      <span class="mcp text-teal" aria-hidden="true">
+        {[..."MCP"].map((c) => (
+          <span class="ch">
+            <b>{c}</b>
+          </span>
+        ))}
+      </span>
+    </h1>
+    <button class="vita" data-vita aria-label="Replay the intro">
+      <Vita screens={["vitdirstat"]} first="vitdirstat" isEager />
+    </button>
+  </div>
+  <div class="flex flex-col justify-between gap-6 text-center md:flex-row md:items-center md:gap-12 md:text-left">
+    <p class="text-[clamp(17px,1.45vw,21px)]/[1.45] text-pretty md:max-w-[27em] md:text-balance">
+      Your AI agent installs builds, presses buttons and reads the screen on
+      your PS Vita, from any network.
+    </p>
+    <div class="flex flex-wrap justify-center gap-2 min-[390px]:gap-3 md:justify-start">
+      <ButtonLink href="#install" isPrimary class="hero-button">
+        Install on your Vita
+      </ButtonLink>
+      <ButtonLink href={links.repo} class="hero-button">
+        View on GitHub
+      </ButtonLink>
+    </div>
+  </div>
+</section>
+
+<style>
+  /* a line is exactly one capital letter tall, so every gap is measured from the letters */
+  .title {
+    display: grid;
+    grid-template: "name" auto "mcp" auto "vita" auto / auto;
+    gap: 0.3em;
+    justify-content: center;
+    justify-items: center;
+    font-size: var(--em);
+    font-weight: 900;
+    line-height: 0.703;
+  }
+
+  h1 {
+    display: contents;
+  }
+
+  .name,
+  .mcp {
+    display: flex;
+    letter-spacing: -0.03em;
+    white-space: nowrap;
+  }
+
+  .name {
+    grid-area: name;
+    margin: 0 -0.045em 0 -0.016em;
+  }
+
+  .mcp {
+    grid-area: mcp;
+    margin: 0 -0.05em 0 -0.063em;
+  }
+
+  .ch {
+    height: 0.703em;
+    transform-origin: 50% 100%;
+    will-change: transform;
+
+    & b {
+      display: block;
+      position: relative;
+      top: -0.085em;
+      font-weight: 900;
+    }
+
+    .name &:nth-child(2) {
+      margin-left: -0.06em;
+    }
+  }
+
+  .vita {
+    grid-area: vita;
+    align-self: center;
+    width: var(--vita);
+    margin-top: 0.1em;
+    line-height: inherit;
+    transform-origin: 50% 100%;
+
+    & :global(.pic) {
+      transition: filter 220ms;
+    }
+
+    &:global(.off) :global(.pic) {
+      filter: brightness(0);
+    }
+  }
+
+  :global(.js) .title:not(.ready) {
+    animation: reveal 0s 3s both;
+  }
+
+  @keyframes reveal {
+    from {
+      visibility: hidden;
+    }
+  }
+
+  @media (width < 48rem) {
+    :global(.hero-button) {
+      flex: 1 1 auto;
+      padding-inline: 12px;
+      font-size: 16px;
+      white-space: nowrap;
+    }
+  }
+
+  @media (width < 390px) {
+    :global(.hero-button) {
+      padding-inline: 9px;
+      font-size: 15px;
+    }
+  }
+
+  @media (width >= 48rem) {
+    .title {
+      grid-template: "name vita" auto "mcp vita" auto / auto auto;
+      gap: 0.3em 0.42em;
+      justify-content: space-between;
+      justify-items: start;
+    }
+
+    /* the T hangs past the margin, so it looks level with the M */
+    .name {
+      margin-left: -0.041em;
+    }
+
+    .mcp {
+      margin-left: -0.067em;
+    }
+
+    .vita {
+      margin-top: 0;
+    }
+  }
+</style>
