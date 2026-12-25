@@ -1,6 +1,6 @@
 # tailvita-mcp
 
-Tools for driving a PS Vita with AI agents, reachable over a Tailscale tailnet.
+Tools for driving a PS Vita with AI agents, reachable over a Tailscale tailnet. See it in action at [tailvita.liambsullivan.com](https://tailvita.liambsullivan.com).
 
 ## How it fits together
 
@@ -24,6 +24,7 @@ agent on liams-nas ── dotagents bin/vita ──┬── LAN 10.0.0.151 ─�
 | `tailnet/` | The tailnet listener, as a background service and as an app. See [tailnet/README.md](tailnet/README.md), and [tailnet/API.md](tailnet/API.md) for the local API other Vita apps use. | Runs without the bubble open (`tailnet_shell2`), includes an in-app VitaCompanion installer (`POST /setup/install`) and mobile-first "Connect a computer" page, and works from the Mac and the NAS. |
 | `skills/` | Generalized agent skills (`vita`, `vita-release`) built on the `vitacompanion` MCP tools. | Ready to copy into any MCP-capable agent setup. |
 | `mockup/` | Clickable mockups of Tailvita MCP's screen and setup page, in Svelte. Run `npm ci && npm run dev` there. | The built screen follows them. |
+| `site/` | The site at [tailvita.liambsullivan.com](https://tailvita.liambsullivan.com), in Astro. Run `npm ci && npm run dev` there. | A push to `main` that changes `site/` deploys it to GitHub Pages. |
 | `tailnet/vendor/tailscale-vita/` | tailscale-vita `88a992c`, patched so the listener decides when to sign in and gets the link, which upstream writes to the log. See its `PATCHES.md`. | Vendored. |
 | `tailnet/vendor/ts-control/` | ts-control from tailscale-vita `88a992c`, patched so packet-filter source ranges like `100.64.0.0-100.115.91.255` (Tailscale's default ACL) parse. Without it every tailnet packet is dropped. See its `PATCHES.md`. | Vendored. |
 | `tailnet/vendor/wg-engine/` | wg-engine from tailscale-vita `88a992c`, with the per-packet log lines lowered to `debug`. See its `PATCHES.md`. | Vendored. |
