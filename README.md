@@ -9,7 +9,7 @@ agent on liams-nas ── dotagents bin/vita ──┬── LAN 10.0.0.151 ─�
                                            └── tailnet 100.96.148.83 ──────┤
                                                (tailnet listener)           │
                                                                             ▼
-                                      VitaCompanion 1.08 on the Vita: FTP :1337, commands :1338
+                                      VitaCompanion 1.13 slim on the Vita: FTP :1337, commands :1338
 ```
 
 - **VitaCompanion** is a taiHEN plugin pair loaded at boot from `ur0:tai/` (`vitacompanion_kernel.skprx` under `*KERNEL`, `vitacompanion.suprx` under `*main`). It serves FTP on port 1337 and a line-based command port on 1338 (`launch`, `quit`, `press`/`release`/`wait` synthetic input, `promote`, `screen`, `nosleep`, `reboot`, `version`).
@@ -20,7 +20,7 @@ agent on liams-nas ── dotagents bin/vita ──┬── LAN 10.0.0.151 ─�
 
 | Path | What it is | State |
 | --- | --- | --- |
-| `vitacompanion/` | Companion plugins: FTP server, command port, kernel and user modules. Forked from [devnoname120/vitacompanion](https://github.com/devnoname120/vitacompanion), with history kept under this path. | `main` holds 1.10 plus the slim memory knobs. **The Vita runs slim 1.08** (commit `a997d7d`, 256 KiB pool, 64 KiB FTP buffer); upstream 1 MiB builds (1.08 and 1.12) starve SceShell at boot alongside nine other `*main` plugins. |
+| `vitacompanion/` | Companion plugins: FTP server, command port, kernel and user modules. Forked from [devnoname120/vitacompanion](https://github.com/devnoname120/vitacompanion), with history kept under this path. | **The Vita runs slim 1.13** ([1.13-slim](https://github.com/liambsulliva/vitacompanion-slim/releases/tag/1.13-slim), commit `e7843f3` on `lower-idle-memory` on top of upstream 1.13 `e483e1b`): 64 KiB startup heap, 16 KiB+ allocations in their own memblocks, and per-transfer 64 KiB FTP buffers. Boots on firmware 3.65 alongside ten `*main` plugins. |
 | `tailnet/` | The tailnet listener, as a background service and as an app. See [tailnet/README.md](tailnet/README.md), and [tailnet/API.md](tailnet/API.md) for the local API other Vita apps use. | Runs without the bubble open (`tailnet_shell2`), includes an in-app VitaCompanion installer (`POST /setup/install`) and mobile-first "Connect a computer" page, and works from the Mac and the NAS. |
 | `skills/` | Generalized agent skills (`vita`, `vita-release`) built on the `vitacompanion` MCP tools. | Ready to copy into any MCP-capable agent setup. |
 | `mockup/` | Clickable mockups of Tailvita MCP's screen and setup page, in Svelte. Run `npm ci && npm run dev` there. | The built screen follows them. |
@@ -34,9 +34,9 @@ agent on liams-nas ── dotagents bin/vita ──┬── LAN 10.0.0.151 ─�
 
 ### The device
 
-- Companion **1.08**, built from `a997d7d` with the slim memory sizes (256 KiB `taipool` and 64 KiB FTP buffer, vs upstream's 1 MiB and 512 KiB). Rebuilding that commit on the Mac gives a kernel module byte-identical to the one on the Vita. Its user module also needs VitaSDK's `taipool` library (`vdpm taipool`), which isn't on the Mac yet.
+- Companion **1.13 slim** ([1.13-slim](https://github.com/liambsulliva/vitacompanion-slim/releases/tag/1.13-slim), commit `e7843f3` on top of upstream 1.13 `e483e1b`). The startup heap is 64 KiB instead of 1 MiB, allocations of 16 KiB or more get their own memblock, and each FTP transfer takes its 64 KiB buffer only while it runs. The kernel module is identical to upstream 1.13.
 - The Vita reaches the tailnet through the listener only. Over the tailnet, ping takes 25 to 400 ms and FTP downloads run at about 25 KB/s; the LAN gives about 500 KB/s from the NAS, and about 2 MB/s through the Mac (measured on 2026-12-19).
-- A backup of the running 1.08 pair is in `ux0:data/tmp/companion-1.08/`.
+- A backup of the previous 1.08 pair is in `ux0:data/tmp/vc-recovery/` (and `ux0:data/tmp/companion-1.08/`).
 
 ### Screenshots
 
@@ -112,11 +112,7 @@ node follow.mts ux0:/data/ghosttrick/captures/burst/window.bin=window.bin ux0:/d
 
 It prints one JSON line to stderr for each pull. `--interval` sets the seconds between rounds (default 1), and `--idle` ends the run after that many seconds without new bytes. It continues from the size of the local file, so the same command resumes after a failure. It stops if the file on the Vita is shorter than the local one.
 
-**Keep to one FTP session at a time with companion 1.08.** Name every file you need in one `follow.mts` call, and run no `vita get`, `vita logs`, `vita ls` or `vita screenshot` beside it. 1.08 takes its FTP memory from the `taipool` library. Versions of taipool before 2026-11-15 damage their block list when one session closes while a later one stays open and a third then opens. The next allocation or free loops forever, and after that FTP accepts connections but sends no greeting, while the command port still answers. Two downloads at once can't work on 1.08 in any case, because its 1 MiB heap has no room for a second 512 KiB buffer.
-
-This matches a stall on 2026-12-19, when a `run.log` pull ran beside a reader that opened a new session for each poll. An offline run of the old taipool code hung the same way, but which taipool version the Vita's copy was built with is not recorded. The capture port stalled in the same second, and how the two are connected is not confirmed.
-
-Only a restart of the Vita clears a hung FTP server. Turning Wi-Fi off doesn't, and it takes the command port down too: the companion stops that port first and then waits forever for the FTP thread. Companion 1.10 doesn't use taipool.
+**Keep to one FTP transfer at a time if port 1338 also needs to answer.** Overlapping FTP sessions don't hang 1.13 slim, and two transfers can run at once while a third or fourth gets `450`. While two transfers run on this Vita, port 1338 replies `"Error: Not enough memory to receive command."` Name every file you need in one `follow.mts` call when commands need to keep answering beside it.
 
 ## Rules for deploying companion modules
 

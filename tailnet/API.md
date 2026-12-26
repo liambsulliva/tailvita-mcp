@@ -159,7 +159,7 @@ out](#sign-in-and-out).
 
 ## Versions
 
-The app version is `1.0.1`. The API version is a whole number that goes up
+The app version is `1.1.0`. The API version is a whole number that goes up
 when a client has to change. A `404` from `GET /state` means API 1.
 
 Each GitHub release has a tag, `v` and the version, and carries two files:
@@ -169,7 +169,7 @@ Each GitHub release has a tag, `v` and the version, and carries two files:
   Made-up values:
 
 ```json
-{"version":"1.0.1","api":2,"file":"tailvita-mcp.vpk","size":2163708,"sha256":"<64 hex characters>"}
+{"version":"1.1.0","api":2,"file":"tailvita-mcp.vpk","size":2441618,"sha256":"<64 hex characters>"}
 ```
 
 ### Find the newest release a client can use
@@ -214,7 +214,7 @@ Poll it once a second while a screen shows it.
 
 ```json
 {
-  "version": "1.0.1",
+  "version": "1.1.0",
   "api": 2,
   "tailnet": {
     "state": "up",
@@ -224,7 +224,7 @@ Poll it once a second while a screen shows it.
     "expired": false,
     "error": null
   },
-  "companion": {"running": true, "version": "1.08", "shared": true, "ports": "open"},
+  "companion": {"running": true, "version": "1.13", "shared": true, "ports": "open"},
   "setup": {"step": "none", "url": null, "files": "ok", "config": "ok", "install": null},
   "users": ["companion"]
 }
@@ -296,7 +296,7 @@ ports open once an app has started the service.
 
 ## VitaCompanion setup
 
-The service installs VitaCompanion 1.08 itself and serves the "Connect a computer" page, so both apps drive the same flow.
+The service installs VitaCompanion 1.13 slim itself and serves the "Connect a computer" page, so both apps drive the same flow.
 
 | Request | Answer |
 | --- | --- |
@@ -309,7 +309,7 @@ While an install runs or after it finishes or fails, `setup.install` holds:
 
 ```json
 {
-  "version": "1.08",
+  "version": "1.13",
   "state": "running",
   "steps": [
     {"id": "download", "state": "done", "detail": null, "error": null},
@@ -322,7 +322,7 @@ While an install runs or after it finishes or fails, `setup.install` holds:
 
 - `install.state` is `running`, `ready` (steps 1 to 3 done, waiting for a restart), `done` (VitaCompanion is running), or `failed`.
 - Each step's `state` is `waiting`, `running`, `done`, or `failed`. A `failed` step has a short plain reason in `error` and stops the run; calling `POST /setup/install` again retries from step 1.
-- Pinned release: `vitacompanion.suprx` (44,680 bytes) and `vitacompanion_kernel.skprx` (8,415 bytes) from `daemon/vitacompanion/` in this repository at a fixed commit, verified by size and SHA-256 in memory before anything is written. A plugin file that differs is backed up and replaced, and one that is the same already isn't touched. The user plugin is a slim build of devnoname120's 1.08 that reserves 256 KiB in SceShell instead of 1 MiB, because the original left a Vita with nine other `*main` plugins stuck at boot. The kernel plugin is the original file.
+- Pinned release: `vitacompanion.suprx` (53,385 bytes) and `vitacompanion_kernel.skprx` (15,604 bytes) from the `1.13-slim` release of [liambsulliva/vitacompanion-slim](https://github.com/liambsulliva/vitacompanion-slim/releases/tag/1.13-slim), verified by size and SHA-256 in memory before anything is written. A plugin file that differs is backed up and replaced, and one that is the same already isn't touched. The user plugin is built from commit `e7843f3` on top of devnoname120's 1.13, starting with a 64 KiB heap and allocating 16 KiB+ buffers on demand so it fits beside other `*main` plugins at boot. The kernel plugin is the same file as upstream 1.13.
 - The config step edits `ux0:tai/config.txt` when it exists and `ur0:tai/config.txt` otherwise, and fails if neither exists. It adds only the missing lines under `*KERNEL` and `*main`. A line there that loads VitaCompanion from any other path, such as `ux0:tai/`, gets a `#` in front, so it never loads twice. Every other byte stays as it was, and a config that needs no change isn't written.
 - Each new file is written to `.tmp`, read back, and renamed to `.new` before the old one is removed. The Vita can't replace a file in one step, so a power loss at that moment can leave no `config.txt`. The complete new one is then `config.txt.new`, and the next install puts it in place.
 

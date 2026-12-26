@@ -1,9 +1,11 @@
-//! Downloads and installs pinned VitaCompanion 1.08 plugins into `ur0:tai`
+//! Downloads and installs pinned VitaCompanion 1.13 slim plugins into `ur0:tai`
 //! and registers them in the active taiHEN config.
 //!
-//! The user plugin is the slim build in `daemon/vitacompanion/`, downloaded
-//! from this repository at a fixed commit. On 2026-12-20 the original 1.08, which reserves 1 MiB in
-//! SceShell, left a Vita with nine other `*main` plugins stuck at boot.
+//! The user plugin comes from the `1.13-slim` release of
+//! `liambsulliva/vitacompanion-slim` (commit `e7843f3` on top of upstream 1.13).
+//! It starts with a 64 KiB heap and allocates large buffers on demand, so it
+//! fits beside other `*main` plugins where upstream's 1 MiB heap left a Vita
+//! stuck at boot. The kernel plugin is the same file as upstream 1.13.
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -22,27 +24,24 @@ use vita_log::{info, warn};
 use crate::hub::Hub;
 use crate::{safe_file, tai};
 
-pub const VERSION: &str = "1.08";
+pub const VERSION: &str = "1.13";
 
-/// The commit is fixed, so the files behind these addresses never change.
-macro_rules! repo_file {
+macro_rules! release_file {
     ($name:literal) => {
         concat!(
-            "https://raw.githubusercontent.com/liambsulliva/tailvita-mcp/",
-            "1e1f10461fc25455266f7ed0e3ddb0bcdc9c2a40",
-            "/tailnet/daemon/vitacompanion/",
+            "https://github.com/liambsulliva/vitacompanion-slim/releases/download/1.13-slim/",
             $name
         )
     };
 }
 
-const USER_URL: &str = repo_file!("vitacompanion.suprx");
-const USER_SIZE: usize = 44_680;
-const USER_SHA256: &str = "00c553ac3f607e8b0cf6667f6a49f8d00ac7b3ce8486e9765daad2debd818403";
+const USER_URL: &str = release_file!("vitacompanion.suprx");
+const USER_SIZE: usize = 53_385;
+const USER_SHA256: &str = "78de0a86c7bfaf1e555d1e37f7eb43966d464d32cae0aefce92a1cf2274d1d6b";
 
-const KERNEL_URL: &str = repo_file!("vitacompanion_kernel.skprx");
-const KERNEL_SIZE: usize = 8_415;
-const KERNEL_SHA256: &str = "3f83ea22fe2435604d1b86ee67b8e9a2c52bf627000af44a7c9aeadc8bdbbb5b";
+const KERNEL_URL: &str = release_file!("vitacompanion_kernel.skprx");
+const KERNEL_SIZE: usize = 15_604;
+const KERNEL_SHA256: &str = "d1f00fb63cb8879252dee67c14a8db9aaa59f00003d1c5d3150de52c2992d00e";
 
 const IO_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_REDIRECTS: usize = 5;
@@ -428,11 +427,16 @@ mod tests {
     use crate::hub::Places;
 
     #[test]
-    fn repo_files_match_the_pins() {
-        let user = include_bytes!("../daemon/vitacompanion/vitacompanion.suprx");
-        let kernel = include_bytes!("../daemon/vitacompanion/vitacompanion_kernel.skprx");
-        assert_eq!(verify_bytes(user, USER_SIZE, USER_SHA256), Ok(()));
-        assert_eq!(verify_bytes(kernel, KERNEL_SIZE, KERNEL_SHA256), Ok(()));
+    fn pinned_release_constants_are_well_formed() {
+        for (url, size, sha) in [
+            (USER_URL, USER_SIZE, USER_SHA256),
+            (KERNEL_URL, KERNEL_SIZE, KERNEL_SHA256),
+        ] {
+            assert!(url.starts_with("https://github.com/liambsulliva/vitacompanion-slim/releases/download/1.13-slim/"));
+            assert!(size > 0);
+            assert_eq!(sha.len(), 64);
+            assert!(sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        }
     }
 
     #[test]

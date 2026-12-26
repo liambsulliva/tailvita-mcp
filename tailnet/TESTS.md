@@ -1,4 +1,4 @@
-# On-device tests for Tailvita MCP 1.0.1
+# On-device tests for Tailvita MCP 1.1.0
 
 They cover [API.md](API.md) and all run on a real Vita, against the exact VPK
 that the release will carry. A skipped test counts as a failure.
@@ -9,7 +9,7 @@ On 2026-12-21 these passed on firmware 3.65 with the 1.0.1 release VPK:
 - Tests 44, 45, 46 and 47 (VitaCompanion install and backups).
 
 On 2026-12-20 these passed on firmware 3.65, with 1.0.0 or a build before it, so
-1.0.1 still has to repeat them:
+1.1.0 still has to repeat them and test 44 with slim 1.13:
 
 - Test 1, 20 starts out of 20.
 - Test 2 after a restart, once.
@@ -91,8 +91,8 @@ VitDirStat does. Test 2 uses it.
 ## VitaCompanion install
 
 44. **OK.** With VitaCompanion's files and config lines removed, the installer
-    puts the slim 1.08 build in place, and after a restart the
-    Vita boots with all its other plugins and `version` answers `1.08`. Have
+    puts the slim 1.13 build in place, and after a restart the
+    Vita boots with all its other plugins and `version` answers `1.13`. Have
     the working files and the config on `ux0:` first, because a failed boot
     needs L held while starting and VitaShell to undo it.
 45. Run the installer twice in a row with VitaCompanion not running. The second
