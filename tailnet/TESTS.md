@@ -3,6 +3,10 @@
 They cover [API.md](API.md) and all run on a real Vita, against the exact VPK
 that the release will carry. A skipped test counts as a failure.
 
+On 2026-12-26 these passed on firmware 3.65 with the 1.1.0 release VPK:
+
+- Test 48 (in-app upgrade from VitaCompanion 1.08 to 1.13 slim, live download from GitHub, backups preserved, restart into 1.13).
+
 On 2026-12-21 these passed on firmware 3.65 with the 1.0.1 release VPK:
 
 - Tests 7, 8 and 10 (sign-in).
