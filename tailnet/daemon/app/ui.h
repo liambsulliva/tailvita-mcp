@@ -6,7 +6,7 @@
 
 #include <stddef.h>
 
-#define UI_MAX_ROWS 5
+#define UI_MAX_ROWS 6
 #define UI_MAX_CMDS 8
 
 typedef enum { SERVICE_STOPPED, SERVICE_STARTING, SERVICE_RUNNING, SERVICE_FAILED } Service;
@@ -42,6 +42,7 @@ typedef struct {
     char error[96];
     int is_expired;
     int is_companion_running;
+    int is_companion_update;
     int is_shared;
     Step step;
     char setup_url[64];
@@ -76,6 +77,7 @@ typedef enum {
 typedef enum {
     ROW_SIGN_IN,
     ROW_COMPANION,
+    ROW_UPDATE_COMPANION,
     ROW_CONNECT,
     ROW_SIGN_OUT,
     ROW_STOP,

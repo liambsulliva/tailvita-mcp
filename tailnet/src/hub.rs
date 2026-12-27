@@ -242,7 +242,8 @@ impl Hub {
             info!(running = companion.running, "companion.running");
         }
         g.companion = companion;
-        if g.companion.running && matches!(g.step, Step::Installing | Step::Ready | Step::Restarting) {
+        let is_current = g.companion.running && !crate::install::is_older_than_pinned(g.companion.version.as_deref());
+        if is_current && matches!(g.step, Step::Installing | Step::Ready | Step::Restarting) {
             if let Some(i) = g.install.as_mut() {
                 i.mark_done();
             }
@@ -253,8 +254,15 @@ impl Hub {
 
     pub fn companion_json(&self, now: u64) -> Value {
         let c = self.probe(now);
+        let update_available = c.running && crate::install::is_older_than_pinned(c.version.as_deref());
         let g = self.lock();
-        json!({ "running": c.running, "version": c.version, "shared": g.shared, "ports": Self::ports(&g) })
+        json!({
+            "running": c.running,
+            "version": c.version,
+            "shared": g.shared,
+            "ports": Self::ports(&g),
+            "update_available": update_available,
+        })
     }
 
     // --- setup ---
@@ -279,7 +287,8 @@ impl Hub {
     }
 
     pub fn begin_install(&self, now: u64) -> StartInstall {
-        if self.probe(now).running {
+        let c = self.probe(now);
+        if c.running && !crate::install::is_older_than_pinned(c.version.as_deref()) {
             let mut g = self.lock();
             if let Some(i) = g.install.as_mut() {
                 i.mark_done();
@@ -563,7 +572,7 @@ pub mod tests {
     }
 
     /// A stand-in for VitaCompanion's command port.
-    pub fn fake_companion() -> SocketAddr {
+    pub fn fake_companion_version(ver: &'static str) -> SocketAddr {
         let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let addr = l.local_addr().unwrap();
         std::thread::spawn(move || {
@@ -571,11 +580,15 @@ pub mod tests {
                 let mut buf = [0u8; 16];
                 let n = s.read(&mut buf).unwrap_or(0);
                 if &buf[..n] == b"version\n" {
-                    let _ = s.write_all(b"vitacompanion 1.08\n");
+                    let _ = s.write_all(format!("vitacompanion {ver}\n").as_bytes());
                 }
             }
         });
         addr
+    }
+
+    pub fn fake_companion() -> SocketAddr {
+        fake_companion_version(crate::install::VERSION)
     }
 
     fn reopen(p: &Places) -> Places {
@@ -605,12 +618,33 @@ pub mod tests {
     #[test]
     fn the_companion_is_asked_again_only_after_five_seconds() {
         let hub = Hub::new(Places { companion: fake_companion(), ..places("probe") }, false, false);
-        assert_eq!(hub.probe(0), Companion { running: true, version: Some("1.08".into()) });
+        assert_eq!(hub.probe(0), Companion { running: true, version: Some(crate::install::VERSION.into()) });
         hub.lock().companion.running = false;
         assert!(!hub.probe(4_999).running);
         assert!(hub.probe(5_000).running);
-        assert_eq!(parse_version("> vitacompanion 1.08\n").as_deref(), Some("1.08"));
+        assert_eq!(parse_version("> vitacompanion 1.13\n").as_deref(), Some("1.13"));
         assert_eq!(parse_version("Error: Could not read module version.\n"), None);
+    }
+
+    #[test]
+    fn upgrade_from_older_companion_waits_for_restart_before_done() {
+        let p = places("upgrade");
+        let old = fake_companion_version("1.08");
+        let hub = Hub::new(Places { companion: old, ..reopen(&p) }, false, false);
+        assert_eq!(hub.companion_json(0)["update_available"], true);
+        assert_eq!(hub.begin_install(0), StartInstall::Started);
+        assert_eq!(hub.setup_json(0)["step"], "installing");
+        // Probing again while 1.08 is still running must not mark setup done.
+        hub.probe(10_000);
+        assert_eq!(hub.setup_json(10_000)["step"], "installing");
+        hub.finish_install();
+        hub.probe(20_000);
+        assert_eq!(hub.setup_json(20_000)["step"], "ready");
+        // After a restart with 1.13 running, setup finishes and update_available clears.
+        let after = Hub::new(Places { companion: fake_companion(), ..reopen(&p) }, false, false);
+        assert_eq!(after.companion_json(0)["update_available"], false);
+        assert_eq!(after.setup_json(0)["step"], "done");
+        assert_eq!(after.begin_install(0), StartInstall::AlreadyRunning);
     }
 
     #[test]

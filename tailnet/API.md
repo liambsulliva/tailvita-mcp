@@ -224,7 +224,7 @@ Poll it once a second while a screen shows it.
     "expired": false,
     "error": null
   },
-  "companion": {"running": true, "version": "1.13", "shared": true, "ports": "open"},
+  "companion": {"running": true, "version": "1.13", "shared": true, "ports": "open", "update_available": false},
   "setup": {"step": "none", "url": null, "files": "ok", "config": "ok", "install": null},
   "users": ["companion"]
 }
@@ -238,6 +238,7 @@ Poll it once a second while a screen shows it.
 | `companion.running` | Whether VitaCompanion answered `version` on `127.0.0.1:1338` within 2 s. The service checks every 5 s while setup is open or sharing is on, and otherwise when `/state` is read and the last check is over 5 s old. |
 | `companion.shared` | The switch, as saved on the card. |
 | `companion.ports` | `open`, `closed`, or `waiting` when sharing is on but the tailnet is not up. `failed` when a port didn't open. |
+| `companion.update_available` | `true` when VitaCompanion is running and reports a version older than the pinned release (`1.13`), `false` otherwise. |
 | `setup.step` | `none`, `installing`, `ready`, `restarting` or `done`. See [VitaCompanion setup](#vitacompanion-setup). |
 | `setup.url` | The "Connect a computer" page's address while the Vita serves it, or `null`. |
 | `setup.files`, `setup.config` | `ok`, `missing` or `unknown`. `files` is `ok` when both files are in `ur0:tai`. `config` is `ok` when the taiHEN config loads each under its own heading. |
@@ -300,7 +301,7 @@ The service installs VitaCompanion 1.13 slim itself and serves the "Connect a co
 
 | Request | Answer |
 | --- | --- |
-| `POST /setup/install` | `202` with the `setup` object while the install runs (safe to repeat). `200` with `step: "done"` if VitaCompanion runs already. `409` without Wi-Fi. |
+| `POST /setup/install` | `202` with the `setup` object while the install runs (safe to repeat). Runs when VitaCompanion isn't running or when `companion.update_available` is `true`. `200` with `step: "done"` if the pinned or a newer VitaCompanion runs already. `409` without Wi-Fi. |
 | `POST /setup` | `200` with the `setup` object, including `url`. Starts the "Connect a computer" page. Safe to repeat. `409` without Wi-Fi. |
 | `POST /setup/restart` | `200` once `restarting` is on the card. The app then restarts the Vita itself. `409` with `{"missing":["files"]}` or `["config"]` when a check says `missing`. `unknown` doesn't block it. |
 | `DELETE /setup` | `200`. Clears the step and resets finished or failed install state. Returns `409` while an install is actively running. The page stays up for 10 more minutes if sharing is on, and otherwise stops at once. |

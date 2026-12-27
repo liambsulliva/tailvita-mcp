@@ -456,7 +456,7 @@ mod tests {
                     "version": env!("CARGO_PKG_VERSION"),
                     "api": 2,
                     "tailnet": { "state": "signed_out", "ip": null, "name": null, "login_url": null, "expired": false, "error": null },
-                    "companion": { "running": false, "version": null, "shared": false, "ports": "closed" },
+                    "companion": { "running": false, "version": null, "shared": false, "ports": "closed", "update_available": false },
                     "setup": { "step": "none", "url": null, "files": "missing", "config": "missing", "install": null },
                     "users": [],
                 })
@@ -488,7 +488,7 @@ mod tests {
         let before = api.registry.generation();
         let (status, body) = call(&api, "PUT", "/companion", r#"{"shared":true}"#);
         assert_eq!(status, 200);
-        assert_eq!(body, json!({ "running": true, "version": "1.08", "shared": true, "ports": "waiting" }));
+        assert_eq!(body, json!({ "running": true, "version": "1.13", "shared": true, "ports": "waiting", "update_available": false }));
         assert!(api.registry.generation() > before, "the accept thread is told");
         assert_eq!(call(&api, "GET", "/state", "").1["users"], json!(["companion"]));
     }

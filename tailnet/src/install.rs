@@ -26,6 +26,23 @@ use crate::{safe_file, tai};
 
 pub const VERSION: &str = "1.13";
 
+fn parse_version_pair(v: &str) -> Option<(u32, u32)> {
+    let mut parts = v.trim().split('.');
+    let major: u32 = parts.next()?.parse().ok()?;
+    let minor_raw = parts.next()?;
+    let digits: String = minor_raw.chars().take_while(|c| c.is_ascii_digit()).collect();
+    let minor: u32 = digits.parse().ok()?;
+    Some((major, minor))
+}
+
+/// True when VitaCompanion reports a version older than `VERSION`.
+pub fn is_older_than_pinned(running_version: Option<&str>) -> bool {
+    match (running_version.and_then(parse_version_pair), parse_version_pair(VERSION)) {
+        (Some(running), Some(pinned)) => running < pinned,
+        _ => false,
+    }
+}
+
 macro_rules! release_file {
     ($name:literal) => {
         concat!(
@@ -437,6 +454,19 @@ mod tests {
             assert_eq!(sha.len(), 64);
             assert!(sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
         }
+    }
+
+    #[test]
+    fn version_comparison_detects_older_companion_releases() {
+        assert!(is_older_than_pinned(Some("1.08")));
+        assert!(is_older_than_pinned(Some("1.12")));
+        assert!(is_older_than_pinned(Some("0.99")));
+        assert!(!is_older_than_pinned(Some("1.13")));
+        assert!(!is_older_than_pinned(Some("1.13-slim")));
+        assert!(!is_older_than_pinned(Some("1.14")));
+        assert!(!is_older_than_pinned(Some("2.0")));
+        assert!(!is_older_than_pinned(None));
+        assert!(!is_older_than_pinned(Some("custom")));
     }
 
     #[test]

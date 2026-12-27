@@ -33,6 +33,7 @@ int state_parse(const char *json, State *out)
     json_str(json, "tailnet.error", s.error, sizeof s.error);
     s.is_expired = json_bool(json, "tailnet.expired");
     s.is_companion_running = json_bool(json, "companion.running");
+    s.is_companion_update = json_bool(json, "companion.update_available");
     s.is_shared = json_bool(json, "companion.shared");
     json_str(json, "setup.step", word, sizeof word);
     for (i = 0; i < 5; i++)
@@ -151,7 +152,7 @@ static void continue_setup(Ui *ui, int elapsed_ms)
         return;
     if (s->step == STEP_NONE) {
         ui->is_setup_checked = 1;
-    } else if (s->is_companion_running) {
+    } else if (s->is_companion_running && !s->is_companion_update) {
         ui->is_setup_checked = 1;
         if (s->is_shared)
             queue(ui, CMD_SETUP_END);
@@ -188,7 +189,7 @@ void ui_state(Ui *ui, const State *state, int elapsed_ms)
         } else if (ui->has_seen_sign_in) {
             ui->overlay = OVERLAY_NONE;
         }
-    } else if (ui->overlay == OVERLAY_INSTALL && state->is_companion_running) {
+    } else if (ui->overlay == OVERLAY_INSTALL && state->is_companion_running && !state->is_companion_update) {
         ui->overlay = OVERLAY_NONE;
         go_companion(ui);
     }
@@ -286,6 +287,8 @@ int ui_rows(const Ui *ui, Row rows[UI_MAX_ROWS])
         rows[n++] = (Row){ ROW_SIGN_IN, "Sign in", NULL };
     rows[n++] = (Row){ ROW_COMPANION, "VitaCompanion over Tailnet",
                        s->is_shared ? "On" : s->is_companion_running ? "Off" : "Set up" };
+    if (s->is_companion_update)
+        rows[n++] = (Row){ ROW_UPDATE_COMPANION, "Update VitaCompanion", "1.13" };
     if (!is_signed_in(ui))
         return n;
     if (s->is_shared)
@@ -347,15 +350,15 @@ int ui_dialog(const Ui *ui, Dialog *out)
         d.url = s->login_url;
         break;
     case OVERLAY_BOUNDARY:
-        d.title = "Install VitaCompanion?";
+        d.title = s->is_companion_update ? "Update VitaCompanion to 1.13?" : "Install VitaCompanion?";
         d.lines[0] = "This build is derived from devnoname120's VitaCompanion, and neither devnoname120 nor Tailvita MCP supports it.";
         d.lines[1] = "Its ports have no password, so anyone on your Wi-Fi can read, change and delete your files and open apps.";
         d.lines[2] = "It adds a kernel plugin that loads at every boot, so a faulty copy can stop the Vita from starting.";
-        d.verb = "Install";
+        d.verb = s->is_companion_update ? "Update" : "Install";
         d.dismiss = "Cancel";
         break;
     case OVERLAY_INSTALL:
-        d.title = "Install VitaCompanion";
+        d.title = s->is_companion_update ? "Update VitaCompanion" : "Install VitaCompanion";
         d.is_install_steps = 1;
         if (s->install_state == INSTALL_READY || s->step == STEP_READY) {
             d.verb = "Restart Vita";
@@ -428,6 +431,9 @@ static void run_row(Ui *ui, RowId id)
         } else {
             go_companion(ui);
         }
+        break;
+    case ROW_UPDATE_COMPANION:
+        open_setup(ui);
         break;
     case ROW_CONNECT:
         queue(ui, CMD_SETUP);

@@ -116,8 +116,8 @@ static void signed_in(void)
 
 static void test_json(void)
 {
-    const char *j = "{\"version\":\"1.0.0\",\"api\":2,\"companion\":{\"running\":true,\"version\":\"1.08\",\"shared\":false,"
-                    "\"ports\":\"closed\"},\"setup\":{\"config\":\"missing\",\"files\":\"unknown\",\"step\":\"installing\",\"url\":"
+    const char *j = "{\"version\":\"1.1.0\",\"api\":2,\"companion\":{\"running\":true,\"version\":\"1.08\",\"shared\":false,"
+                    "\"ports\":\"closed\",\"update_available\":true},\"setup\":{\"config\":\"missing\",\"files\":\"unknown\",\"step\":\"installing\",\"url\":"
                     "\"http://192.0.2.7:8080\",\"install\":{\"version\":\"1.08\",\"state\":\"failed\",\"steps\":["
                     "{\"id\":\"download\",\"state\":\"done\",\"error\":null},"
                     "{\"id\":\"copy\",\"state\":\"failed\",\"error\":\"disk full\"},"
@@ -129,7 +129,7 @@ static void test_json(void)
     State s;
     assert(state_parse(j, &s));
     assert(s.tailnet == TAILNET_UP && strcmp(s.name, "100.64.0.7") == 0 && !s.login_url[0]);
-    assert(s.is_companion_running && !s.is_shared && s.step == STEP_INSTALLING && s.has_files && !s.has_config);
+    assert(s.is_companion_running && s.is_companion_update && !s.is_shared && s.step == STEP_INSTALLING && s.has_files && !s.has_config);
     assert(s.install_state == INSTALL_FAILED && s.install_steps[0].state == ISTEP_DONE &&
            s.install_steps[1].state == ISTEP_FAILED && strcmp(s.install_steps[1].error, "disk full") == 0);
     assert(s.has_ftp && !s.is_user && strcmp(s.setup_url, "http://192.0.2.7:8080") == 0);
@@ -385,6 +385,49 @@ static void test_states(void)
     TITLE("Stop Tailvita MCP?");
 }
 
+static void test_upgrade(void)
+{
+    Dialog d;
+    signed_in();
+    st.is_companion_running = 1;
+    st.is_companion_update = 1;
+    st.is_shared = 1;
+    launch();
+    ROWS("VitaCompanion over Tailnet=On, Update VitaCompanion=1.13, Connect a computer, Sign out, Stop");
+    choose("Update VitaCompanion");
+    TITLE("Update VitaCompanion to 1.13?");
+    assert(ui_dialog(&ui, &d) && strcmp(d.verb, "Update") == 0);
+    ui_press(&ui, BTN_CROSS);
+    CMDS("setup-install");
+    TITLE("Update VitaCompanion");
+    /* Polling while 1.08 is still running keeps the install dialog open. */
+    st.step = STEP_INSTALLING;
+    st.install_state = INSTALL_RUNNING;
+    poll();
+    TITLE("Update VitaCompanion");
+    st.step = STEP_READY;
+    st.install_state = INSTALL_READY;
+    st.has_files = 1;
+    st.has_config = 1;
+    poll();
+    assert(ui_dialog(&ui, &d) && strcmp(d.verb, "Restart Vita") == 0 && strcmp(d.dismiss, "Later") == 0);
+    /* Choosing Later keeps the ready step, and reopening brings the dialog back. */
+    ui_press(&ui, BTN_CIRCLE);
+    TITLE("");
+    launch();
+    TITLE("Update VitaCompanion");
+    ui_press(&ui, BTN_CROSS);
+    CMDS("setup-restart");
+    ui_done(&ui, CMD_SETUP_RESTART, 200);
+    CMDS("reboot");
+    /* After the restart with 1.13 running, update_available clears and setup ends. */
+    st.is_companion_update = 0;
+    st.step = STEP_DONE;
+    launch();
+    CMDS("setup-end");
+    ROWS("VitaCompanion over Tailnet=On, Connect a computer, Sign out, Stop");
+}
+
 int main(void)
 {
     test_json();
@@ -393,6 +436,7 @@ int main(void)
     test_sharing();
     test_sign_out_and_stop();
     test_states();
+    test_upgrade();
     puts("ui: ok");
     return 0;
 }

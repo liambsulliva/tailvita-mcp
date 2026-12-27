@@ -102,6 +102,11 @@ VitDirStat does. Test 2 uses it.
     `config.txt.bak` as it was.
 47. With VitaCompanion listed under `ux0:tai/`, the installer puts a `#` in
     front of those lines and adds its own, and the Vita boots with one copy.
+48. **OK.** With VitaCompanion `1.08` running, Tailvita MCP shows `Update
+    VitaCompanion` (`1.13`) and `companion.update_available` is `true`. Running
+    it backs up the `1.08` plugins, writes slim `1.13`, keeps the install
+    dialog open on `Restart Vita` while `1.08` is still running, and after a
+    restart boots with `version` answering `1.13` and the update row gone.
 
 ## Running and stopping
 
