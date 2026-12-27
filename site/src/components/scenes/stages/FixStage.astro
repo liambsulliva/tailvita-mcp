@@ -1,0 +1,23 @@
+---
+import Vita from "../../device/Vita.astro";
+import Print from "../Print.astro";
+---
+
+<span class="block pb-[9%]">
+  <Vita
+    screens={["card-broken", "loading", "card-fixed"]}
+    first="card-broken"
+  />
+  <Print
+    name="before"
+    side="left"
+    picture="card-broken"
+    alt="Screenshot with a blank time and place"
+  />
+  <Print
+    name="after"
+    side="right"
+    picture="card-fixed"
+    alt="Screenshot showing 7:01 PM, Zone D Waste Center"
+  />
+</span>

@@ -1,0 +1,12 @@
+---
+interface Props {
+  title: string;
+}
+
+const { title } = Astro.props;
+---
+
+<li class="before:text-teal relative pl-10 [counter-increment:step] before:absolute before:-top-[3px] before:left-0 before:text-[30px]/none before:font-black before:content-[counter(step)] md:pl-13">
+  <h3 class="mb-1 text-xl/[1.3] font-black">{title}</h3>
+  <slot />
+</li>

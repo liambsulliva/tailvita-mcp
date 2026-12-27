@@ -1,0 +1,15 @@
+---
+import SkillLink from "./SkillLink.astro";
+
+interface Props {
+  text: string;
+}
+
+const parts = Astro.props.text.split(/(\/video-understanding|Wi-Fi)/);
+---
+
+{parts.map((part) => {
+  if (part === "/video-understanding") return <SkillLink />;
+  if (part === "Wi-Fi") return <span class="whitespace-nowrap">{part}</span>;
+  return part;
+})}

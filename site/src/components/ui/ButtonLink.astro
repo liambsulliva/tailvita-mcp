@@ -1,0 +1,22 @@
+---
+interface Props {
+  href: string;
+  isPrimary?: boolean;
+  class?: string;
+}
+
+const { href, isPrimary = false, class: className } = Astro.props;
+---
+
+<a
+  href={href}
+  class:list={[
+    "press-0.965 inline-flex min-h-13 items-center justify-center rounded-[14px] px-6 font-black",
+    isPrimary
+      ? "bg-teal text-teal-ink hover:bg-teal-light"
+      : "bg-[#262626] hover:bg-[#303030]",
+    className,
+  ]}
+>
+  <slot />
+</a>

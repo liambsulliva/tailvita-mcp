@@ -1,0 +1,50 @@
+---
+import { pictures } from "../../data/pictures";
+
+interface Props {
+  name: string;
+  side: "left" | "right";
+  picture?: keyof typeof pictures;
+  alt?: string;
+}
+
+const { name, side, picture, alt = "" } = Astro.props;
+const className = ["print", side];
+---
+
+{picture ? (
+  <img
+    class:list={className}
+    data-el={name}
+    src={pictures[picture].src}
+    alt={alt}
+    loading="lazy"
+  />
+) : (
+  <canvas class:list={className} data-el={name} width="480" height="272" />
+)}
+
+<style>
+  .print {
+    position: absolute;
+    bottom: 0;
+    width: 37%;
+    aspect-ratio: 960 / 544;
+    object-fit: cover;
+    border: clamp(4px, 0.55vw, 9px) solid #fff;
+    border-radius: 4px;
+    background: #fff;
+    opacity: 0;
+    transform: rotate(var(--turn));
+  }
+
+  .left {
+    --turn: -4deg;
+    left: 3%;
+  }
+
+  .right {
+    --turn: 4deg;
+    right: 3%;
+  }
+</style>

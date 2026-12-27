@@ -1,0 +1,28 @@
+---
+import { scenes } from "../../data/scenes";
+import SceneSection from "./SceneSection.astro";
+import BuildsStage from "./stages/BuildsStage.astro";
+import FixStage from "./stages/FixStage.astro";
+import GameStage from "./stages/GameStage.astro";
+import NetworkStage from "./stages/NetworkStage.astro";
+import SetupStage from "./stages/SetupStage.astro";
+import VideoStage from "./stages/VideoStage.astro";
+
+const stages = {
+  network: NetworkStage,
+  builds: BuildsStage,
+  fix: FixStage,
+  video: VideoStage,
+  game: GameStage,
+  setup: SetupStage,
+};
+---
+
+{scenes.map((scene) => {
+  const Stage = stages[scene.id];
+  return (
+    <SceneSection scene={scene}>
+      <Stage />
+    </SceneSection>
+  );
+})}
